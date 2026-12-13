@@ -19,18 +19,18 @@ public static class Endpoints
 
         var client = api.MapGroup("/clients/{clientId}");
 
-        client.MapGet("/runbooks/search", (KnowledgeBase kb, string clientId, string? q, int? max) =>
+        client.MapGet("/runbooks/search", async (KnowledgeBase kb, string clientId, string? q, int? max, CancellationToken ct) =>
             string.IsNullOrWhiteSpace(q)
                 ? MissingQuery()
-                : Results.Ok(kb.SearchRunbooks(clientId, q, max ?? KnowledgeBase.DefaultMaxResults)));
+                : Results.Ok(await kb.SearchRunbooksAsync(clientId, q, max ?? KnowledgeBase.DefaultMaxResults, ct)));
 
         client.MapGet("/runbooks/{runbookId}", (KnowledgeBase kb, string clientId, string runbookId, string? section) =>
             Results.Ok(kb.GetRunbookSection(clientId, runbookId, section)));
 
-        client.MapGet("/tickets/search", (KnowledgeBase kb, string clientId, string? q, int? max) =>
+        client.MapGet("/tickets/search", async (KnowledgeBase kb, string clientId, string? q, int? max, CancellationToken ct) =>
             string.IsNullOrWhiteSpace(q)
                 ? MissingQuery()
-                : Results.Ok(kb.FindSimilarTickets(clientId, q, max ?? KnowledgeBase.DefaultMaxResults)));
+                : Results.Ok(await kb.FindSimilarTicketsAsync(clientId, q, max ?? KnowledgeBase.DefaultMaxResults, ct)));
 
         client.MapGet("/tickets/{ticketId}", (KnowledgeBase kb, string clientId, string ticketId) =>
             Results.Ok(kb.GetTicket(clientId, ticketId)));

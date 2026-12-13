@@ -27,6 +27,34 @@ public sealed class HybridLoadingTests : IDisposable
     }
 
     [Fact]
+    public async Task Search_passes_the_callers_cancellation_token_to_the_embedder()
+    {
+        _data.Embed("client-a", 1, 0).Embed("client-b", 1, 0);
+        var embedder = new FakeEmbedder(1, 0);
+        var hybrid = _data.LoadHybrid(embedder);
+        using var cancellation = new CancellationTokenSource();
+
+        await hybrid.FindSimilarTicketsAsync("client-a", "printer", cancellationToken: cancellation.Token);
+        Assert.Equal(cancellation.Token, embedder.LastToken);
+
+        await hybrid.SearchRunbooksAsync("client-a", "printer", cancellationToken: cancellation.Token);
+        Assert.Equal(cancellation.Token, embedder.LastToken);
+    }
+
+    [Fact]
+    public async Task Rejected_client_fails_before_the_first_await()
+    {
+        // The guard throws inside the task, so callers that await it see ClientAccessException, and nothing is embedded.
+        _data.Embed("client-a", 1, 0).Embed("client-b", 1, 0);
+        var embedder = new FakeEmbedder(1, 0);
+        var hybrid = _data.LoadHybrid(embedder);
+
+        await Assert.ThrowsAsync<ClientAccessException>(() => hybrid.SearchRunbooksAsync("not-a-client", "printer"));
+        await Assert.ThrowsAsync<ClientAccessException>(() => hybrid.FindSimilarTicketsAsync(null, "printer"));
+        Assert.Empty(embedder.Queries);
+    }
+
+    [Fact]
     public void One_client_without_vectors_stops_loading()
     {
         _data.Embed("client-a", 1, 0);
