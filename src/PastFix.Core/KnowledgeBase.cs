@@ -62,13 +62,13 @@ public sealed partial class KnowledgeBase
     {
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new ClientAccessException("A client ID is required. Call list_clients to see valid IDs.");
+            throw new ClientAccessException("A client ID is required. See the client list for valid IDs.");
         }
 
         if (!_clients.TryGetValue(clientId.Trim(), out var partition))
         {
             throw new ClientAccessException(
-                $"Unknown client '{clientId}'. Call list_clients to see valid IDs.");
+                $"Unknown client '{clientId}'. See the client list for valid IDs.");
         }
 
         return partition;
@@ -96,7 +96,7 @@ public sealed partial class KnowledgeBase
         if (string.IsNullOrWhiteSpace(runbookId) || !SafeId().IsMatch(runbookId.Trim().ToLowerInvariant()))
         {
             throw new ClientAccessException(
-                $"'{runbookId}' is not a valid runbook ID. Use an ID returned by search_runbooks.");
+                $"'{runbookId}' is not a valid runbook ID. Use an ID returned by runbook search.");
         }
 
         if (!client.Runbooks.TryGetValue(runbookId.Trim(), out var runbook))

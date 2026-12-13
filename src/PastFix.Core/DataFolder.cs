@@ -32,6 +32,6 @@ public static class DataFolder
         }
 
         throw new DirectoryNotFoundException(
-            "Could not find the data folder. Pass --DataPath <folder> or set RUNBOOK_DATA.");
+            "Could not find the data folder. Set DataPath, for example --DataPath <folder>.");
     }
 }
