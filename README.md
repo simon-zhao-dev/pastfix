@@ -117,15 +117,27 @@ so they never touch your local `pastfix` database. The core tests read the files
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/health` | Status, number of clients, search mode |
+| `GET /api/health` | Status, number of clients, search mode (`keyword` or `hybrid`) and embedding model (null in keyword mode) |
 | `GET /api/clients` | Client IDs and names |
 | `GET /api/clients/{clientId}/runbooks/search?q=&max=` | Ranked runbook sections for one client |
 | `GET /api/clients/{clientId}/runbooks/{runbookId}?section=` | Full text of a runbook or one section |
 | `GET /api/clients/{clientId}/tickets/search?q=&max=` | Past tickets that match a problem |
 | `GET /api/clients/{clientId}/tickets/{ticketId}` | Exact lookup of one ticket by ID |
 
-Errors use the standard problem format (RFC 7807): `400` for a missing query, unknown client or invalid ID,
-`404` for a ticket that doesn't exist in that client.
+Errors use the standard problem format (RFC 7807): `400` for a missing or too long query (over 1,000 characters),
+an unknown client or an invalid ID; `404` for a ticket that doesn't exist in that client; `503` when hybrid search
+can't reach the embedding service. Hybrid search never falls back to keywords on its own: a 503 says so instead.
+
+### Search mode
+
+`Search:Mode` is `keyword` (the default) or `hybrid`. Hybrid needs `OpenRouter:ApiKey` and uses
+`OpenRouter:EmbeddingModel`, which is `qwen-qwen3-embedding-8b` (chosen by the rule above). Only the measured
+OpenRouter models are accepted. The API checks all of this at startup and stops with a message if anything is
+missing, so a misconfigured server never starts.
+
+```bash
+Search__Mode=hybrid dotnet run --project src/PastFix.Api   # needs the key in user-secrets
+```
 
 **Client isolation is the core rule.** Every route is scoped to one client, and the client guard runs before any
 search, so a request can never see another client's data.

@@ -56,8 +56,10 @@ secrets.
 
 ## Architecture
 
-- **Startup:** `KnowledgeBaseStartup` builds one `KnowledgeBase` from Postgres (`KnowledgeStore` → `Build`, keyword mode
-  for now) before the first request; any database or data problem stops startup. With
+- **Startup:** `KnowledgeBaseStartup` builds one `KnowledgeBase` from Postgres (`KnowledgeStore` → `Build`) before the
+  first request, in the mode set by `Search:Mode` (`SearchOptions`); any setting, database or data problem stops
+  startup. Hybrid mode reads only `OpenRouter:EmbeddingModel`'s vectors and needs `OpenRouter:ApiKey`; the real
+  `IQueryEmbedder` is registered in `AddKnowledgeBase` and replaced in tests. With
   `Database:LoadDataFolderOnStartup` it first migrates and loads `data/`, as `load` does. The Development settings
   (that flag and the local connection string) are in `Properties/launchSettings.json`, because
   `appsettings.Development.json` is gitignored.
@@ -96,13 +98,10 @@ secrets.
   pinned to the one in `docker-compose.yml`; a test checks they match). `StoreParityTests` proves Postgres-loaded
   rankings equal the file library and the keyword snapshot.
 - The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`), against its own
-  Postgres database loaded from `data/`, so they need Docker. The golden-question
-  JSON files are linked into the API test project's output.
-
-## Leftovers from msp-runbook-mcp
-
-These are carried over and not yet adapted; fix them when you touch the code nearby:
-- `/api/health` always reports `SearchMode: "keyword"`.
+  Postgres database loaded from `data/`, so they need Docker. They run as environment "Testing", so user-secrets (and
+  the real OpenRouter key) are never loaded; `Tests_never_see_the_real_OpenRouter_key` checks it.
+  `ApiFactory.Hybrid()` uses stored question vectors. `ApiParityTests` and `ApiGoldenQuestionTests` cover both modes;
+  question files are read from the repo through `QuestionFiles.Folder`.
 
 ## Rules
 

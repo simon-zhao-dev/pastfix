@@ -1,12 +1,15 @@
+using Microsoft.Extensions.AI;
 using Npgsql;
 using PastFix.Core;
+using PastFix.Core.Search;
+using PastFix.Embeddings;
 using PastFix.Storage;
 
 namespace PastFix.Api;
 
 /// <summary>
-/// Builds the one <see cref="KnowledgeBase"/> the API serves, from Postgres, before the first request. Any database or
-/// data problem stops startup with a message that says what to do, instead of failing requests later.
+/// Builds the one <see cref="KnowledgeBase"/> the API serves, from Postgres, before the first request. Any setting,
+/// database or data problem stops startup with a message that says what to do, instead of failing requests later.
 /// </summary>
 public static class KnowledgeBaseStartup
 {
@@ -15,16 +18,56 @@ public static class KnowledgeBaseStartup
 
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
-    /// <summary>Registers the knowledge base, which <see cref="InitializeAsync"/> fills in before the app runs.</summary>
-    public static IServiceCollection AddKnowledgeBase(this IServiceCollection services) =>
-        services
-            .AddSingleton<Holder>()
-            .AddSingleton(sp => sp.GetRequiredService<Holder>().Value
-                ?? throw new InvalidOperationException("The knowledge base was used before it was loaded."));
+    /// <summary>
+    /// Registers the knowledge base and search status, which <see cref="InitializeAsync"/> fills in before the app
+    /// runs, and the query embedder that hybrid mode uses. Tests replace <see cref="IQueryEmbedder"/>.
+    /// </summary>
+    public static IServiceCollection AddKnowledgeBase(this IServiceCollection services)
+    {
+        services.AddSingleton<Holder>();
+        services.AddSingleton(sp => sp.GetRequiredService<Holder>().KnowledgeBase
+            ?? throw new InvalidOperationException("The knowledge base was used before it was loaded."));
+        services.AddSingleton(sp => sp.GetRequiredService<Holder>().Status
+            ?? throw new InvalidOperationException("The search status was used before the knowledge base was loaded."));
+
+        // Only resolved in hybrid mode, so keyword mode never needs a key.
+        services.AddHttpClient(nameof(OpenRouterEmbeddingGenerator));
+        services.AddSingleton<IQueryEmbedder>(sp =>
+        {
+            var config = sp.GetRequiredService<IConfiguration>();
+            var model = OpenRouterModelFrom(config);
+            var openRouter = config.GetSection(OpenRouterOptions.SectionName).Get<OpenRouterOptions>() ?? new OpenRouterOptions();
+            if (string.IsNullOrWhiteSpace(openRouter.ApiKey))
+            {
+                throw new InvalidOperationException(
+                    "Search:Mode is hybrid, but OpenRouter:ApiKey is not set. Set the key (user-secrets locally, an "
+                    + "environment variable or Key Vault in production), or set Search:Mode=keyword.");
+            }
+
+            var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenRouterEmbeddingGenerator));
+            IEmbeddingGenerator<string, Embedding<float>> generator = new OpenRouterEmbeddingGenerator(http, openRouter, model);
+            return new EmbeddingGeneratorQueryEmbedder(generator, model.Model);
+        });
+        return services;
+    }
 
     public static async Task InitializeAsync(WebApplication app, CancellationToken cancellationToken = default)
     {
         var config = app.Configuration;
+        var mode = SearchOptions.From(config).Mode;
+
+        // Settings first, before the database: a hybrid setup without a key or with an unknown model stops here.
+        HybridSearchOptions? hybrid = null;
+        if (mode == SearchMode.Hybrid)
+        {
+            var model = OpenRouterModelFrom(config).Measured;
+            hybrid = new HybridSearchOptions(app.Services.GetRequiredService<IQueryEmbedder>(), model)
+            {
+                // The stored vectors must come from this exact version of the model.
+                ModelDigest = model.VersionLabel
+            };
+        }
+
         var connectionString = config.GetConnectionString(Database.ConnectionStringName);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -47,10 +90,15 @@ public static class KnowledgeBaseStartup
                 app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
             }
 
-            // Keyword mode: no vectors are read. Hybrid mode arrives with the Search:Mode setting.
-            var kb = KnowledgeBase.Build(await KnowledgeStore.ReadAsync(dataSource, model: null, cancellationToken));
-            app.Services.GetRequiredService<Holder>().Value = kb;
-            app.Logger.LogInformation("Serving {Count} clients from the {Where}, keyword search.", kb.Clients.Count, where);
+            // Only the configured model's vectors are read; keyword mode reads none.
+            var rows = await KnowledgeStore.ReadAsync(dataSource, hybrid?.Model, cancellationToken);
+            var holder = app.Services.GetRequiredService<Holder>();
+            holder.KnowledgeBase = KnowledgeBase.Build(rows, hybrid);
+            holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
+            app.Logger.LogInformation(
+                "Serving {Count} clients from the {Where}, {Mode} search{Model}.",
+                holder.KnowledgeBase.Clients.Count, where, mode.ToString().ToLowerInvariant(),
+                hybrid is null ? "" : $" with {hybrid.Model.Name}");
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -64,8 +112,24 @@ public static class KnowledgeBaseStartup
         }
     }
 
+    /// <summary>OpenRouter:EmbeddingModel, which must be one of the measured OpenRouter models.</summary>
+    private static OpenRouterModel OpenRouterModelFrom(IConfiguration config)
+    {
+        var slug = config[$"{OpenRouterOptions.SectionName}:{nameof(OpenRouterOptions.EmbeddingModel)}"];
+        try
+        {
+            return OpenRouterModels.ForSlug(slug ?? "");
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException($"OpenRouter:EmbeddingModel is '{slug}'. {ex.Message}", ex);
+        }
+    }
+
     private sealed class Holder
     {
-        public KnowledgeBase? Value { get; set; }
+        public KnowledgeBase? KnowledgeBase { get; set; }
+
+        public SearchStatus? Status { get; set; }
     }
 }
