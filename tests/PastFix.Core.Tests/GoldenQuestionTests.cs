@@ -38,7 +38,7 @@ public class GoldenQuestionTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Pins the v0.1.0 keyword results published in the README. If you change the tokenizer, the ranking
+    /// Pins msp-runbook-mcp's v0.1.0 keyword results, published in the README. If you change the tokenizer, the ranking
     /// or the questions on purpose, update these numbers and the README table in the same commit.
     /// </summary>
     [Fact]

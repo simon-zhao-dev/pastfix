@@ -4,7 +4,8 @@
 pick a client, ask a question in plain language, and get an answer with citations from that client's runbooks
 and past tickets.
 
-> Status: early. Milestone 1 (the backend) is in progress. A public demo URL will be added in milestone 3.
+> Status: early. Milestone 1 (the backend) is done (`v0.1.0`); milestone 2 (the assistant) is next. A public demo URL
+> will be added in milestone 3.
 
 ## Based on msp-runbook-mcp
 
@@ -20,7 +21,7 @@ and now evolve independently.
 
 ## Roadmap
 
-- [ ] **Milestone 1: the backend.** .NET API over the core library, exact ticket lookup, Postgres + pgvector,
+- [x] **Milestone 1: the backend.** .NET API over the core library, exact ticket lookup, Postgres + pgvector,
       OpenRouter embeddings, golden questions running against the API in CI.
 - [ ] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
 - [ ] **Milestone 3: live on Azure.** Public demo with rate limits and cost tracking.
