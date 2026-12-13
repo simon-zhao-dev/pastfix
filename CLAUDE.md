@@ -41,7 +41,7 @@ dotnet test
 dotnet test --logger "console;verbosity=detailed"   # golden-question scores
 dotnet test --filter "FullyQualifiedName~GoldenQuestionTests"   # one class (or ~ClassName.MethodName)
 dotnet test tests/PastFix.Api.Tests                  # one project
-dotnet run --project src/PastFix.Api                 # port is printed at startup
+dotnet run --project src/PastFix.Api                 # http://localhost:5180; needs docker compose up -d
 docker compose up -d                                  # local Postgres + pgvector
 dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run   # what would be embedded; no key
 dotnet run --project src/PastFix.Cli -- load      # migrate, then replace the database with data/ (all models)
@@ -56,12 +56,16 @@ secrets.
 
 ## Architecture
 
-- **Request flow:** `Program.cs` loads one `KnowledgeBase` singleton at startup (keyword mode for now) →
+- **Startup:** `KnowledgeBaseStartup` builds one `KnowledgeBase` from Postgres (`KnowledgeStore` → `Build`, keyword mode
+  for now) before the first request; any database or data problem stops startup. With
+  `Database:LoadDataFolderOnStartup` (Development only) it first migrates and loads `data/`, as `load` does.
+- **Request flow:** the `KnowledgeBase` singleton →
   `Endpoints.cs` routes under `/api/clients/{clientId}` call `KnowledgeBase` methods → each method calls
   `GetClient` (the client guard) first and gets back a `ClientPartition` → core exceptions turn into RFC 7807
   responses in `ErrorMapping`: `ClientAccessException` → 400, `ItemNotFoundException` → 404,
   `SearchUnavailableException` → 503.
-- **Partitioning:** `KnowledgeBase.Load` reads `data/clients.json`. Then, for each client, it builds a separate
+- **Partitioning:** `KnowledgeBase.Build` takes `ClientData` (from files via `DataFiles`, or from Postgres via
+  `KnowledgeStore`). `KnowledgeBase.Load` reads `data/clients.json`. Then, for each client, it builds a separate
   `ClientPartition` from `data/clients/<id>/` (`runbooks/*.md`, `tickets.csv`, and in hybrid mode one model's vectors), with its own
   indexes. No index is shared between clients.
 - **Search modes:** `ISearchIndex<T>` is either `Bm25Index` (keyword) or `HybridIndex` (BM25 + vectors fused with
@@ -89,7 +93,8 @@ secrets.
 - Storage tests get a fresh, migrated database per test class from `PostgresDatabase` (one container per run, image
   pinned to the one in `docker-compose.yml`; a test checks they match). `StoreParityTests` proves Postgres-loaded
   rankings equal the file library and the keyword snapshot.
-- The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`). The golden-question
+- The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`), against its own
+  Postgres database loaded from `data/`, so they need Docker. The golden-question
   JSON files are linked into the API test project's output.
 
 ## Leftovers from msp-runbook-mcp

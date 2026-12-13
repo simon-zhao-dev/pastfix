@@ -82,24 +82,36 @@ Nothing was changed or re-run after. Each cell is hit@1 / hit@3.
 
 ## Run it
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download). Docker for the database later in milestone 1.
+Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) and Docker (for Postgres with pgvector).
 
 ```bash
-dotnet build
-dotnet test
-dotnet run --project src/PastFix.Api
+docker compose up -d                       # local Postgres + pgvector
+dotnet run --project src/PastFix.Api       # http://localhost:5180
 ```
+
+In Development (the default for `dotnet run`), the API creates the tables and loads `data/` into the database at
+startup, so this works on a fresh clone and the database always matches the files. Outside Development nothing is
+loaded at startup; `dotnet run --project src/PastFix.Cli -- load` fills the database instead. If the database isn't
+running, the API stops at startup and says so.
 
 Then try:
 
 ```bash
-curl http://localhost:5000/api/health
-curl http://localhost:5000/api/clients
-curl "http://localhost:5000/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing"
-curl http://localhost:5000/api/clients/dental-clinic/tickets/DC-1042
+curl http://localhost:5180/api/health
+curl http://localhost:5180/api/clients
+curl "http://localhost:5180/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing"
+curl http://localhost:5180/api/clients/dental-clinic/tickets/DC-1042
 ```
 
-The port is printed when the API starts; it may differ from 5000.
+Tests:
+
+```bash
+dotnet test                                # everything; needs Docker running
+dotnet test tests/PastFix.Core.Tests       # search core only; no Docker
+```
+
+The storage and API tests start their own Postgres container (Testcontainers), with a fresh database per test class,
+so they never touch your local `pastfix` database. The core tests read the files in `data/` and need no Docker.
 
 ## API
 
