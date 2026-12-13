@@ -16,7 +16,17 @@ app, milestone 3 public demo on Azure.
   client guard). **No NuGet dependencies**; keep it that way.
 - `src/PastFix.Api`: ASP.NET Core minimal API (.NET 10). Endpoints in `Endpoints.cs`; core exceptions are mapped to
   problem responses in `ErrorMapping.cs`.
-- `tests/PastFix.Core.Tests`: the copied core tests, including both golden-question sets.
+- `src/PastFix.Embeddings`: OpenRouter behind `IEmbeddingGenerator`, and the `embed` logic (`EmbeddingRefresher`,
+  `EmbedCommand`).
+- `src/PastFix.Storage`: Postgres + pgvector with Npgsql and Dapper. `Sql/NNN_*.sql` migrations (embedded, run by
+  `SchemaMigrator`), `DataLoader` (data folder to database, one transaction) and `KnowledgeStore` (database to
+  `ClientData`, in file order).
+- `src/PastFix.Cli`: the `embed` and `load` commands; it only parses arguments and reads settings.
+- `tests/PastFix.Core.Tests`: the copied core tests, including both golden-question sets. No Docker needed.
+- `tests/PastFix.Storage.Tests`: parity, isolation and pgvector-ranking tests against real Postgres (Testcontainers;
+  needs Docker).
+- `tests/PastFix.TestSupport`: shared helpers (`TestData`, `QuestionFiles`, `KeywordRankings`, fake embedders,
+  `TempDataFolder`, `PostgresDatabase`).
 - `tests/PastFix.Api.Tests`: endpoint tests and `ApiParityTests` (the API must rank exactly like the library).
 - `data/`: synthetic demo data for 5 fictional clients. Stored vectors are kept per model, in
   `data/clients/<id>/embeddings/<slug>.jsonl` and `tests/PastFix.Core.Tests/embeddings/<slug>/` (paths come from
@@ -34,6 +44,7 @@ dotnet test tests/PastFix.Api.Tests                  # one project
 dotnet run --project src/PastFix.Api                 # port is printed at startup
 docker compose up -d                                  # local Postgres + pgvector
 dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run   # what would be embedded; no key
+dotnet run --project src/PastFix.Cli -- load      # migrate, then replace the database with data/ (all models)
 ```
 
 `embed` without `--dry-run` sends text to OpenRouter and needs `OpenRouter:ApiKey` in user-secrets (shared with the
@@ -75,6 +86,9 @@ secrets.
   `DefaultModelRule` picks from those numbers.
 - `CommittedEmbeddingsTests` checks every model in its `Committed` list: vectors match the data and questions, and
   share one digest per model. A new model's files and its entry in `Committed` go in the same commit.
+- Storage tests get a fresh, migrated database per test class from `PostgresDatabase` (one container per run, image
+  pinned to the one in `docker-compose.yml`; a test checks they match). `StoreParityTests` proves Postgres-loaded
+  rankings equal the file library and the keyword snapshot.
 - The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`). The golden-question
   JSON files are linked into the API test project's output.
 

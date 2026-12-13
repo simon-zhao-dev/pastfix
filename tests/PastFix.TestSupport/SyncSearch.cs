@@ -1,6 +1,7 @@
+using PastFix.Core;
 using PastFix.Core.Search;
 
-namespace PastFix.Core.Tests;
+namespace PastFix.TestSupport;
 
 /// <summary>
 /// Synchronous search for the existing core tests. Their embedders (<see cref="FakeEmbedder"/>,

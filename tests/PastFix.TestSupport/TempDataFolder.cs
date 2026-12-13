@@ -3,7 +3,7 @@ using PastFix.Core;
 using PastFix.Core.Loading;
 using PastFix.Core.Search;
 
-namespace PastFix.Core.Tests;
+namespace PastFix.TestSupport;
 
 /// <summary>A throwaway data folder with made-up clients, for cases the demo data can't show.</summary>
 public sealed class TempDataFolder : IDisposable

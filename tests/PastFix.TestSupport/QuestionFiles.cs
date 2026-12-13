@@ -1,8 +1,9 @@
+using PastFix.Core;
 using System.Text.Json;
 using PastFix.Core.Loading;
 using PastFix.Core.Search;
 
-namespace PastFix.Core.Tests;
+namespace PastFix.TestSupport;
 
 /// <summary>
 /// Every question set (golden-questions*.json) and its stored vectors for each model, in
@@ -11,8 +12,12 @@ namespace PastFix.Core.Tests;
 /// </summary>
 public static class QuestionFiles
 {
+    /// <summary>The folder in the repo that holds the question sets, found the same way as the data folder.</summary>
+    public static string Folder =>
+        Path.Combine(Path.GetDirectoryName(DataFolder.Resolve(null))!, "tests", "PastFix.Core.Tests");
+
     public static IReadOnlyList<string> All =>
-        Directory.GetFiles(AppContext.BaseDirectory, "golden-questions*.json").Order(StringComparer.Ordinal).ToList();
+        Directory.GetFiles(Folder, "golden-questions*.json").Order(StringComparer.Ordinal).ToList();
 
     public static string EmbeddingsPathFor(string questionsPath, MeasuredModel model) =>
         EmbeddingPaths.ForQuestions(questionsPath, model);

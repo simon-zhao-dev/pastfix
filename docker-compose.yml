@@ -2,7 +2,7 @@
 # Start:  docker compose up -d     Stop: docker compose down
 services:
   db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:0.8.2-pg17  # pinned; the tests use the same tag (PostgresDatabase.Image)
     environment:
       POSTGRES_USER: pastfix
       POSTGRES_PASSWORD: pastfix-local-only

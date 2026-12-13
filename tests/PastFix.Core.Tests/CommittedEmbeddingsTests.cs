@@ -45,7 +45,7 @@ public class CommittedEmbeddingsTests
     [MemberData(nameof(CommittedQuestionSets))]
     public void Committed_question_embeddings_match_the_questions(string slug, string questionsFile)
     {
-        QuestionFiles.LoadEmbeddings(Path.Combine(AppContext.BaseDirectory, questionsFile), BySlug(slug));
+        QuestionFiles.LoadEmbeddings(Path.Combine(QuestionFiles.Folder, questionsFile), BySlug(slug));
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class CommittedEmbeddingsTests
     {
         // The loader no longer reads these, so a stray one would be silently out of date.
         Assert.Empty(Directory.GetFiles(Path.Combine(DataRoot, "clients"), "embeddings.jsonl", SearchOption.AllDirectories));
-        Assert.Empty(Directory.GetFiles(AppContext.BaseDirectory, "golden-questions*.embeddings.jsonl"));
+        Assert.Empty(Directory.GetFiles(QuestionFiles.Folder, "golden-questions*.embeddings.jsonl"));
     }
 
     [Fact]
@@ -87,7 +87,7 @@ public class CommittedEmbeddingsTests
             .Where(Directory.Exists)
             .SelectMany(folder => Directory.GetFiles(folder, "*.jsonl"))
             .Select(Path.GetFileNameWithoutExtension)
-            .Concat(Directory.GetDirectories(Path.Combine(AppContext.BaseDirectory, EmbeddingPaths.FolderName)).Select(Path.GetFileName))
+            .Concat(Directory.GetDirectories(Path.Combine(QuestionFiles.Folder, EmbeddingPaths.FolderName)).Select(Path.GetFileName))
             .Distinct();
 
         Assert.All(slugs, slug => Assert.Contains(slug, Committed.Select(m => m.Slug)));
