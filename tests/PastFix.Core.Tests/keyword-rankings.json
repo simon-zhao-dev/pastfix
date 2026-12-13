@@ -1,0 +1,2394 @@
+[
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "0x80070005",
+    "results": [
+      {
+        "id": "DC-1133",
+        "score": 2.99
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "0x80070057",
+    "results": [
+      {
+        "id": "DC-1137",
+        "score": 3.181
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Why does Windows update fail with 0x80070643 on the front desk PC?",
+    "results": [
+      {
+        "id": "DC-1133",
+        "score": 15.017
+      },
+      {
+        "id": "DC-1137",
+        "score": 9.073
+      },
+      {
+        "id": "DC-1141",
+        "score": 8.272
+      },
+      {
+        "id": "DC-1110",
+        "score": 6.637
+      },
+      {
+        "id": "DC-1042",
+        "score": 6.288
+      },
+      {
+        "id": "DC-1126",
+        "score": 5.865
+      },
+      {
+        "id": "DC-1005",
+        "score": 4.96
+      },
+      {
+        "id": "DC-1071",
+        "score": 4.571
+      },
+      {
+        "id": "DC-1088",
+        "score": 4.447
+      },
+      {
+        "id": "DC-1039",
+        "score": 3.838
+      },
+      {
+        "id": "DC-1029",
+        "score": 3.412
+      },
+      {
+        "id": "DC-1129",
+        "score": 2.017
+      },
+      {
+        "id": "DC-1011",
+        "score": 2.003
+      },
+      {
+        "id": "DC-1076",
+        "score": 1.624
+      },
+      {
+        "id": "DC-1102",
+        "score": 1.234
+      },
+      {
+        "id": "DC-1063",
+        "score": 1.148
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "How do I fix 0x80070057 when updates won\u0027t install?",
+    "results": [
+      {
+        "id": "DC-1137",
+        "score": 7.753
+      },
+      {
+        "id": "DC-1141",
+        "score": 4.494
+      },
+      {
+        "id": "DC-1133",
+        "score": 4.443
+      },
+      {
+        "id": "DC-1029",
+        "score": 3.73
+      },
+      {
+        "id": "DC-1071",
+        "score": 3.342
+      },
+      {
+        "id": "DC-1088",
+        "score": 3.234
+      },
+      {
+        "id": "DC-1102",
+        "score": 1.488
+      },
+      {
+        "id": "DC-1039",
+        "score": 1.412
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "AADSTS50076",
+    "results": [
+      {
+        "id": "HL-2302",
+        "score": 2.824
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "AADSTS50079",
+    "results": [
+      {
+        "id": "HL-2306",
+        "score": 3.008
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Why is an attorney getting AADSTS50076 at sign-in?",
+    "results": [
+      {
+        "id": "HL-2302",
+        "score": 7.629
+      },
+      {
+        "id": "HL-2205",
+        "score": 4.17
+      },
+      {
+        "id": "HL-2140",
+        "score": 4.051
+      },
+      {
+        "id": "HL-2306",
+        "score": 2.041
+      },
+      {
+        "id": "HL-2282",
+        "score": 1.818
+      },
+      {
+        "id": "HL-2180",
+        "score": 1.711
+      },
+      {
+        "id": "HL-2256",
+        "score": 1.239
+      },
+      {
+        "id": "HL-2240",
+        "score": 1.225
+      },
+      {
+        "id": "HL-2158",
+        "score": 1.084
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "KB5034441",
+    "results": [
+      {
+        "id": "DC-1141",
+        "score": 5.197
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Why won\u0027t KB 5034441 install?",
+    "results": [
+      {
+        "id": "DC-1141",
+        "score": 2.247
+      },
+      {
+        "id": "DC-1137",
+        "score": 1.985
+      },
+      {
+        "id": "DC-1133",
+        "score": 1.903
+      },
+      {
+        "id": "DC-1029",
+        "score": 1.865
+      },
+      {
+        "id": "DC-1102",
+        "score": 1.488
+      },
+      {
+        "id": "DC-1071",
+        "score": 1.412
+      },
+      {
+        "id": "DC-1088",
+        "score": 1.356
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "runbook",
+    "question": "BSD-NAS01",
+    "results": [
+      {
+        "id": "dental-backup-setup#Backup schedule",
+        "score": 2.973
+      },
+      {
+        "id": "dental-new-workstation#Steps for every PC",
+        "score": 0.815
+      },
+      {
+        "id": "dental-backup-setup#Who to contact",
+        "score": 0.768
+      },
+      {
+        "id": "dental-backup-setup#Restore the imaging folder",
+        "score": 0.683
+      },
+      {
+        "id": "dental-new-workstation#Operatory PCs",
+        "score": 0.683
+      },
+      {
+        "id": "dental-backup-setup#Overview",
+        "score": 0.649
+      },
+      {
+        "id": "dental-backup-setup#Restore a single file",
+        "score": 0.599
+      },
+      {
+        "id": "dental-outlook-sync#Rebuild the Outlook profile",
+        "score": 0.496
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Why can\u0027t anyone print to HL-PRN01?",
+    "results": [
+      {
+        "id": "HL-2146",
+        "score": 9.274
+      },
+      {
+        "id": "HL-2263",
+        "score": 2.456
+      },
+      {
+        "id": "HL-2205",
+        "score": 2.161
+      },
+      {
+        "id": "HL-2169",
+        "score": 2.07
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "BSD-SRV01 is low on disk space again, what did we do last time?",
+    "results": [
+      {
+        "id": "DC-1095",
+        "score": 10.211
+      },
+      {
+        "id": "DC-1039",
+        "score": 3.012
+      },
+      {
+        "id": "DC-1071",
+        "score": 3.012
+      },
+      {
+        "id": "DC-1080",
+        "score": 2.981
+      },
+      {
+        "id": "DC-1036",
+        "score": 2.838
+      },
+      {
+        "id": "DC-1137",
+        "score": 2.014
+      },
+      {
+        "id": "DC-1126",
+        "score": 1.856
+      },
+      {
+        "id": "DC-1011",
+        "score": 1.769
+      },
+      {
+        "id": "DC-1102",
+        "score": 1.353
+      },
+      {
+        "id": "DC-1033",
+        "score": 1.187
+      },
+      {
+        "id": "DC-1042",
+        "score": 1.144
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "ticket",
+    "question": "Q2KN-7HDF-3W9P",
+    "results": [
+      {
+        "id": "NB-4050",
+        "score": 6.818
+      }
+    ]
+  },
+  {
+    "client": "vet-clinic",
+    "kind": "ticket",
+    "question": "2307A1452",
+    "results": [
+      {
+        "id": "RV-5051",
+        "score": 2.232
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "ticket",
+    "question": "What\u0027s wrong with laptop LLA-0042?",
+    "results": [
+      {
+        "id": "LA-3049",
+        "score": 8.232
+      },
+      {
+        "id": "LA-3025",
+        "score": 3.594
+      },
+      {
+        "id": "LA-3001",
+        "score": 2.537
+      },
+      {
+        "id": "LA-3043",
+        "score": 1.954
+      },
+      {
+        "id": "LA-3007",
+        "score": 1.94
+      },
+      {
+        "id": "LA-3004",
+        "score": 1.876
+      },
+      {
+        "id": "LA-3037",
+        "score": 1.503
+      },
+      {
+        "id": "LA-3028",
+        "score": 1.261
+      },
+      {
+        "id": "LA-3046",
+        "score": 1.173
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "runbook",
+    "question": "MX67C",
+    "results": [
+      {
+        "id": "construction-site-connectivity#Overview",
+        "score": 1.517
+      },
+      {
+        "id": "construction-site-connectivity#Setting up a new site trailer",
+        "score": 1.316
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "ticket",
+    "question": "How do we send the MX67C back after the job?",
+    "results": [
+      {
+        "id": "NB-4002",
+        "score": 4.073
+      },
+      {
+        "id": "NB-4050",
+        "score": 3.85
+      },
+      {
+        "id": "NB-4035",
+        "score": 3.788
+      },
+      {
+        "id": "NB-4008",
+        "score": 3.478
+      },
+      {
+        "id": "NB-4026",
+        "score": 3.43
+      },
+      {
+        "id": "NB-4044",
+        "score": 1.45
+      },
+      {
+        "id": "NB-4005",
+        "score": 1.384
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "ticket",
+    "question": "Why is the tax software acting up since 26.3.1?",
+    "results": [
+      {
+        "id": "LA-3052",
+        "score": 11.549
+      },
+      {
+        "id": "LA-3019",
+        "score": 3.349
+      },
+      {
+        "id": "LA-3004",
+        "score": 2.931
+      },
+      {
+        "id": "LA-3001",
+        "score": 2.869
+      },
+      {
+        "id": "LA-3043",
+        "score": 2.773
+      },
+      {
+        "id": "LA-3010",
+        "score": 2.063
+      },
+      {
+        "id": "LA-3007",
+        "score": 1.1
+      },
+      {
+        "id": "LA-3016",
+        "score": 0.779
+      },
+      {
+        "id": "LA-3034",
+        "score": 0.779
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "DC-1042",
+    "results": []
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "What was the fix in HL-2205?",
+    "results": [
+      {
+        "id": "HL-2205",
+        "score": 2.161
+      },
+      {
+        "id": "HL-2169",
+        "score": 2.07
+      },
+      {
+        "id": "HL-2146",
+        "score": 2.027
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "How did we fix Outlook sync last time? New emails not showing in Outlook but fine on the web.",
+    "results": [
+      {
+        "id": "DC-1042",
+        "score": 17.347
+      },
+      {
+        "id": "DC-1047",
+        "score": 13.756
+      },
+      {
+        "id": "DC-1063",
+        "score": 7.156
+      },
+      {
+        "id": "DC-1052",
+        "score": 5.759
+      },
+      {
+        "id": "DC-1033",
+        "score": 5.338
+      },
+      {
+        "id": "DC-1029",
+        "score": 4.934
+      },
+      {
+        "id": "DC-1126",
+        "score": 3.208
+      },
+      {
+        "id": "DC-1057",
+        "score": 3.194
+      },
+      {
+        "id": "DC-1016",
+        "score": 3.099
+      },
+      {
+        "id": "DC-1102",
+        "score": 2.665
+      },
+      {
+        "id": "DC-1110",
+        "score": 2.611
+      },
+      {
+        "id": "DC-1011",
+        "score": 2.448
+      },
+      {
+        "id": "DC-1129",
+        "score": 2.367
+      },
+      {
+        "id": "DC-1115",
+        "score": 2.362
+      },
+      {
+        "id": "DC-1020",
+        "score": 1.858
+      },
+      {
+        "id": "DC-1024",
+        "score": 1.82
+      },
+      {
+        "id": "DC-1088",
+        "score": 1.631
+      },
+      {
+        "id": "DC-1141",
+        "score": 1.504
+      },
+      {
+        "id": "DC-1039",
+        "score": 1.171
+      },
+      {
+        "id": "DC-1071",
+        "score": 1.171
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "runbook",
+    "question": "What\u0027s the backup setup and schedule for the server?",
+    "results": [
+      {
+        "id": "dental-backup-setup#Backup schedule",
+        "score": 6.583
+      },
+      {
+        "id": "dental-backup-setup#Overview",
+        "score": 4.463
+      },
+      {
+        "id": "dental-backup-setup#Check that backups ran",
+        "score": 2.382
+      },
+      {
+        "id": "dental-backup-setup#Who to contact",
+        "score": 2.307
+      },
+      {
+        "id": "dental-new-workstation#Operatory PCs",
+        "score": 2.251
+      },
+      {
+        "id": "dental-backup-setup#Restore the imaging folder",
+        "score": 2.184
+      },
+      {
+        "id": "dental-backup-setup#Restore a single file",
+        "score": 2.181
+      },
+      {
+        "id": "dental-new-workstation#Steps for every PC",
+        "score": 1.704
+      },
+      {
+        "id": "dental-new-workstation#Front desk PCs",
+        "score": 1.623
+      },
+      {
+        "id": "dental-outlook-sync#Shared mailbox not updating",
+        "score": 0.938
+      },
+      {
+        "id": "dental-outlook-sync#Overview",
+        "score": 0.925
+      },
+      {
+        "id": "dental-outlook-sync#Emails stuck in the Outbox",
+        "score": 0.87
+      },
+      {
+        "id": "dental-outlook-sync#Rebuild the Outlook profile",
+        "score": 0.706
+      },
+      {
+        "id": "dental-new-workstation#Overview",
+        "score": 0.626
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "runbook",
+    "question": "How do I restore a single deleted file from the NAS?",
+    "results": [
+      {
+        "id": "dental-backup-setup#Restore a single file",
+        "score": 10.442
+      },
+      {
+        "id": "dental-backup-setup#Who to contact",
+        "score": 3.115
+      },
+      {
+        "id": "dental-backup-setup#Overview",
+        "score": 3.083
+      },
+      {
+        "id": "dental-backup-setup#Backup schedule",
+        "score": 3.068
+      },
+      {
+        "id": "dental-backup-setup#Restore the imaging folder",
+        "score": 3.059
+      },
+      {
+        "id": "dental-backup-setup#Check that backups ran",
+        "score": 2.912
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Intraoral sensor stopped working after Windows updates",
+    "results": [
+      {
+        "id": "DC-1088",
+        "score": 15.442
+      },
+      {
+        "id": "DC-1133",
+        "score": 7.479
+      },
+      {
+        "id": "DC-1137",
+        "score": 5.662
+      },
+      {
+        "id": "DC-1063",
+        "score": 4.624
+      },
+      {
+        "id": "DC-1071",
+        "score": 4.571
+      },
+      {
+        "id": "DC-1115",
+        "score": 3.742
+      },
+      {
+        "id": "DC-1047",
+        "score": 3.665
+      },
+      {
+        "id": "DC-1029",
+        "score": 3.087
+      },
+      {
+        "id": "DC-1126",
+        "score": 2.91
+      },
+      {
+        "id": "DC-1039",
+        "score": 2.696
+      },
+      {
+        "id": "DC-1102",
+        "score": 2.305
+      },
+      {
+        "id": "DC-1141",
+        "score": 2.247
+      },
+      {
+        "id": "DC-1110",
+        "score": 1.271
+      },
+      {
+        "id": "DC-1033",
+        "score": 1.187
+      },
+      {
+        "id": "DC-1011",
+        "score": 1.176
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "X-rays very slow to open in the imaging software",
+    "results": [
+      {
+        "id": "DC-1095",
+        "score": 13.89
+      },
+      {
+        "id": "DC-1088",
+        "score": 8.67
+      },
+      {
+        "id": "DC-1129",
+        "score": 8.096
+      },
+      {
+        "id": "DC-1115",
+        "score": 6.417
+      },
+      {
+        "id": "DC-1057",
+        "score": 5.395
+      },
+      {
+        "id": "DC-1039",
+        "score": 4.313
+      },
+      {
+        "id": "DC-1029",
+        "score": 3.593
+      },
+      {
+        "id": "DC-1102",
+        "score": 1.82
+      },
+      {
+        "id": "DC-1080",
+        "score": 1.71
+      },
+      {
+        "id": "DC-1033",
+        "score": 1.597
+      },
+      {
+        "id": "DC-1020",
+        "score": 1.525
+      },
+      {
+        "id": "DC-1137",
+        "score": 1.339
+      },
+      {
+        "id": "DC-1141",
+        "score": 1.339
+      },
+      {
+        "id": "DC-1133",
+        "score": 1.259
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "runbook",
+    "question": "Steps to set up a new operatory PC",
+    "results": [
+      {
+        "id": "dental-new-workstation#Operatory PCs",
+        "score": 7.713
+      },
+      {
+        "id": "dental-new-workstation#Steps for every PC",
+        "score": 5.892
+      },
+      {
+        "id": "dental-new-workstation#Overview",
+        "score": 5.198
+      },
+      {
+        "id": "dental-new-workstation#Front desk PCs",
+        "score": 2.796
+      },
+      {
+        "id": "dental-outlook-sync#Rebuild the Outlook profile",
+        "score": 2.691
+      },
+      {
+        "id": "dental-backup-setup#Overview",
+        "score": 2.43
+      },
+      {
+        "id": "dental-backup-setup#Restore the imaging folder",
+        "score": 0.973
+      },
+      {
+        "id": "dental-outlook-sync#Quick checks",
+        "score": 0.816
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Email with large attachment stuck in Outbox",
+    "results": [
+      {
+        "id": "DC-1057",
+        "score": 14.609
+      },
+      {
+        "id": "DC-1039",
+        "score": 2.53
+      },
+      {
+        "id": "DC-1047",
+        "score": 1.928
+      },
+      {
+        "id": "DC-1020",
+        "score": 1.858
+      },
+      {
+        "id": "DC-1126",
+        "score": 1.786
+      },
+      {
+        "id": "DC-1042",
+        "score": 1.477
+      },
+      {
+        "id": "DC-1052",
+        "score": 1.208
+      },
+      {
+        "id": "DC-1071",
+        "score": 1.171
+      },
+      {
+        "id": "DC-1063",
+        "score": 1.148
+      },
+      {
+        "id": "DC-1016",
+        "score": 1.083
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "Which firewall does the office use, and who has admin access?",
+    "results": [
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 5.522
+      },
+      {
+        "id": "law-firewall-network#Guest Wi-Fi",
+        "score": 2.672
+      },
+      {
+        "id": "law-firewall-network#Overview",
+        "score": 2.603
+      },
+      {
+        "id": "law-firewall-network#Remote attorney VPN",
+        "score": 2.47
+      },
+      {
+        "id": "law-document-management#Ethical walls",
+        "score": 2.082
+      },
+      {
+        "id": "law-document-management#Granting access to a matter",
+        "score": 2.068
+      },
+      {
+        "id": "law-firewall-network#Internet outage",
+        "score": 1.785
+      },
+      {
+        "id": "law-document-management#Outlook and Office add-in problems",
+        "score": 1.708
+      },
+      {
+        "id": "law-user-offboarding#Overview",
+        "score": 1.477
+      },
+      {
+        "id": "law-document-management#Overview",
+        "score": 0.74
+      },
+      {
+        "id": "law-document-management#Documents opening read-only",
+        "score": 0.65
+      },
+      {
+        "id": "law-user-offboarding#After 90 days",
+        "score": 0.527
+      },
+      {
+        "id": "law-user-offboarding#Mailbox and files",
+        "score": 0.472
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Remote attorney gets sign-in error on VPN",
+    "results": [
+      {
+        "id": "HL-2205",
+        "score": 14.803
+      },
+      {
+        "id": "HL-2302",
+        "score": 8.9
+      },
+      {
+        "id": "HL-2140",
+        "score": 7.603
+      },
+      {
+        "id": "HL-2180",
+        "score": 6.431
+      },
+      {
+        "id": "HL-2306",
+        "score": 3.92
+      },
+      {
+        "id": "HL-2256",
+        "score": 3.139
+      },
+      {
+        "id": "HL-2169",
+        "score": 2.506
+      },
+      {
+        "id": "HL-2282",
+        "score": 1.818
+      },
+      {
+        "id": "HL-2240",
+        "score": 1.225
+      },
+      {
+        "id": "HL-2158",
+        "score": 1.084
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "How do I grant a paralegal access to a matter in the DMS?",
+    "results": [
+      {
+        "id": "law-document-management#Granting access to a matter",
+        "score": 5.998
+      },
+      {
+        "id": "law-document-management#Overview",
+        "score": 3.119
+      },
+      {
+        "id": "law-document-management#Ethical walls",
+        "score": 2.806
+      },
+      {
+        "id": "law-document-management#Outlook and Office add-in problems",
+        "score": 2.804
+      },
+      {
+        "id": "law-document-management#Documents opening read-only",
+        "score": 2.755
+      },
+      {
+        "id": "law-user-offboarding#Mailbox and files",
+        "score": 1.906
+      },
+      {
+        "id": "law-user-offboarding#On the last day",
+        "score": 1.466
+      },
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 0.682
+      },
+      {
+        "id": "law-user-offboarding#After 90 days",
+        "score": 0.527
+      },
+      {
+        "id": "law-user-offboarding#Overview",
+        "score": 0.522
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "What do we do on an employee\u0027s last day to remove access?",
+    "results": [
+      {
+        "id": "law-user-offboarding#After 90 days",
+        "score": 5.381
+      },
+      {
+        "id": "law-user-offboarding#On the last day",
+        "score": 4.458
+      },
+      {
+        "id": "law-user-offboarding#Mailbox and files",
+        "score": 2.582
+      },
+      {
+        "id": "law-user-offboarding#Overview",
+        "score": 2.333
+      },
+      {
+        "id": "law-document-management#Overview",
+        "score": 1.628
+      },
+      {
+        "id": "law-document-management#Granting access to a matter",
+        "score": 1.518
+      },
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 1.441
+      },
+      {
+        "id": "law-document-management#Documents opening read-only",
+        "score": 0.65
+      },
+      {
+        "id": "law-document-management#Ethical walls",
+        "score": 0.628
+      },
+      {
+        "id": "law-document-management#Outlook and Office add-in problems",
+        "score": 0.604
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Document opens read-only and the partner can\u0027t edit it",
+    "results": [
+      {
+        "id": "HL-2248",
+        "score": 18.196
+      },
+      {
+        "id": "HL-2297",
+        "score": 3.935
+      },
+      {
+        "id": "HL-2192",
+        "score": 3.798
+      },
+      {
+        "id": "HL-2158",
+        "score": 3.446
+      },
+      {
+        "id": "HL-2169",
+        "score": 3.381
+      },
+      {
+        "id": "HL-2271",
+        "score": 3.159
+      },
+      {
+        "id": "HL-2288",
+        "score": 2.728
+      },
+      {
+        "id": "HL-2231",
+        "score": 2.472
+      },
+      {
+        "id": "HL-2152",
+        "score": 2.405
+      },
+      {
+        "id": "HL-2293",
+        "score": 2.235
+      },
+      {
+        "id": "HL-2180",
+        "score": 2.137
+      },
+      {
+        "id": "HL-2199",
+        "score": 1.848
+      },
+      {
+        "id": "HL-2256",
+        "score": 1.369
+      },
+      {
+        "id": "HL-2240",
+        "score": 1.225
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Court e-filing website blocked at the office",
+    "results": [
+      {
+        "id": "HL-2213",
+        "score": 14.772
+      },
+      {
+        "id": "HL-2288",
+        "score": 2.368
+      },
+      {
+        "id": "HL-2297",
+        "score": 1.749
+      },
+      {
+        "id": "HL-2256",
+        "score": 1.691
+      },
+      {
+        "id": "HL-2263",
+        "score": 1.655
+      },
+      {
+        "id": "HL-2146",
+        "score": 1.586
+      },
+      {
+        "id": "HL-2220",
+        "score": 1.554
+      },
+      {
+        "id": "HL-2282",
+        "score": 1.539
+      },
+      {
+        "id": "HL-2180",
+        "score": 1.523
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "Guest wifi password for visitors",
+    "results": [
+      {
+        "id": "law-firewall-network#Guest Wi-Fi",
+        "score": 7.218
+      },
+      {
+        "id": "law-firewall-network#Overview",
+        "score": 3.147
+      },
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 2.918
+      },
+      {
+        "id": "law-firewall-network#Internet outage",
+        "score": 1.387
+      },
+      {
+        "id": "law-firewall-network#Remote attorney VPN",
+        "score": 1.34
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Reception phones aren\u0027t ringing when patients call",
+    "results": [
+      {
+        "id": "DC-1011",
+        "score": 12.796
+      },
+      {
+        "id": "DC-1024",
+        "score": 2.874
+      },
+      {
+        "id": "DC-1129",
+        "score": 2.682
+      },
+      {
+        "id": "DC-1016",
+        "score": 2.339
+      },
+      {
+        "id": "DC-1029",
+        "score": 2.057
+      },
+      {
+        "id": "DC-1141",
+        "score": 1.624
+      },
+      {
+        "id": "DC-1052",
+        "score": 1.607
+      },
+      {
+        "id": "DC-1063",
+        "score": 1.526
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Someone clicked a link in a fake invoice email and typed their password",
+    "results": [
+      {
+        "id": "DC-1020",
+        "score": 20.81
+      },
+      {
+        "id": "DC-1057",
+        "score": 4.597
+      },
+      {
+        "id": "DC-1047",
+        "score": 4.359
+      },
+      {
+        "id": "DC-1126",
+        "score": 1.786
+      },
+      {
+        "id": "DC-1042",
+        "score": 1.477
+      },
+      {
+        "id": "DC-1052",
+        "score": 1.208
+      },
+      {
+        "id": "DC-1071",
+        "score": 1.171
+      },
+      {
+        "id": "DC-1063",
+        "score": 1.148
+      },
+      {
+        "id": "DC-1016",
+        "score": 1.083
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Practice software shows an error on startup after it was updated",
+    "results": [
+      {
+        "id": "DC-1029",
+        "score": 11.525
+      },
+      {
+        "id": "DC-1039",
+        "score": 5.671
+      },
+      {
+        "id": "DC-1133",
+        "score": 4.883
+      },
+      {
+        "id": "DC-1110",
+        "score": 4.596
+      },
+      {
+        "id": "DC-1052",
+        "score": 4.111
+      },
+      {
+        "id": "DC-1063",
+        "score": 4.097
+      },
+      {
+        "id": "DC-1088",
+        "score": 2.468
+      },
+      {
+        "id": "DC-1047",
+        "score": 2.359
+      },
+      {
+        "id": "DC-1011",
+        "score": 2.249
+      },
+      {
+        "id": "DC-1024",
+        "score": 2.061
+      },
+      {
+        "id": "DC-1126",
+        "score": 1.856
+      },
+      {
+        "id": "DC-1095",
+        "score": 1.663
+      },
+      {
+        "id": "DC-1137",
+        "score": 1.339
+      },
+      {
+        "id": "DC-1141",
+        "score": 1.339
+      },
+      {
+        "id": "DC-1057",
+        "score": 1.208
+      },
+      {
+        "id": "DC-1115",
+        "score": 1.199
+      },
+      {
+        "id": "DC-1033",
+        "score": 1.187
+      },
+      {
+        "id": "DC-1042",
+        "score": 1.043
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Office manager saved over a spreadsheet and needs yesterday\u0027s copy back",
+    "results": [
+      {
+        "id": "DC-1036",
+        "score": 19.485
+      },
+      {
+        "id": "DC-1080",
+        "score": 8.593
+      },
+      {
+        "id": "DC-1047",
+        "score": 5.56
+      },
+      {
+        "id": "DC-1033",
+        "score": 5.286
+      },
+      {
+        "id": "DC-1121",
+        "score": 4.77
+      },
+      {
+        "id": "DC-1016",
+        "score": 2.88
+      },
+      {
+        "id": "DC-1057",
+        "score": 2.61
+      },
+      {
+        "id": "DC-1039",
+        "score": 2.53
+      },
+      {
+        "id": "DC-1102",
+        "score": 2.305
+      },
+      {
+        "id": "DC-1076",
+        "score": 2.281
+      },
+      {
+        "id": "DC-1063",
+        "score": 2.144
+      },
+      {
+        "id": "DC-1110",
+        "score": 1.542
+      },
+      {
+        "id": "DC-1126",
+        "score": 1.496
+      },
+      {
+        "id": "DC-1141",
+        "score": 1.472
+      },
+      {
+        "id": "DC-1029",
+        "score": 1.343
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Sensor image capture hangs partway through",
+    "results": [
+      {
+        "id": "DC-1115",
+        "score": 15.25
+      },
+      {
+        "id": "DC-1088",
+        "score": 5.704
+      },
+      {
+        "id": "DC-1102",
+        "score": 4.611
+      },
+      {
+        "id": "DC-1095",
+        "score": 3.782
+      },
+      {
+        "id": "DC-1066",
+        "score": 1.881
+      },
+      {
+        "id": "DC-1057",
+        "score": 1.782
+      },
+      {
+        "id": "DC-1110",
+        "score": 1.71
+      },
+      {
+        "id": "DC-1024",
+        "score": 1.628
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "ticket",
+    "question": "Battery alarm going off in the server cupboard",
+    "results": [
+      {
+        "id": "DC-1076",
+        "score": 11.521
+      },
+      {
+        "id": "DC-1029",
+        "score": 2.407
+      },
+      {
+        "id": "DC-1011",
+        "score": 2.317
+      },
+      {
+        "id": "DC-1063",
+        "score": 2.144
+      },
+      {
+        "id": "DC-1126",
+        "score": 2.102
+      },
+      {
+        "id": "DC-1115",
+        "score": 2.042
+      }
+    ]
+  },
+  {
+    "client": "dental-clinic",
+    "kind": "runbook",
+    "question": "What should be installed on a front desk computer?",
+    "results": [
+      {
+        "id": "dental-new-workstation#Operatory PCs",
+        "score": 3.034
+      },
+      {
+        "id": "dental-new-workstation#Front desk PCs",
+        "score": 3.034
+      },
+      {
+        "id": "dental-outlook-sync#Overview",
+        "score": 2.99
+      },
+      {
+        "id": "dental-backup-setup#Check that backups ran",
+        "score": 2.614
+      },
+      {
+        "id": "dental-new-workstation#Overview",
+        "score": 2.394
+      },
+      {
+        "id": "dental-backup-setup#Restore the imaging folder",
+        "score": 2.306
+      },
+      {
+        "id": "dental-new-workstation#Steps for every PC",
+        "score": 1.692
+      },
+      {
+        "id": "dental-outlook-sync#Rebuild the Outlook profile",
+        "score": 1.675
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Partner typed her password into a phishing DocuSign page",
+    "results": [
+      {
+        "id": "HL-2158",
+        "score": 19.332
+      },
+      {
+        "id": "HL-2302",
+        "score": 5.12
+      },
+      {
+        "id": "HL-2263",
+        "score": 2.904
+      },
+      {
+        "id": "HL-2293",
+        "score": 2.838
+      },
+      {
+        "id": "HL-2146",
+        "score": 2.355
+      },
+      {
+        "id": "HL-2282",
+        "score": 2.152
+      },
+      {
+        "id": "HL-2306",
+        "score": 2.137
+      },
+      {
+        "id": "HL-2271",
+        "score": 2.02
+      },
+      {
+        "id": "HL-2248",
+        "score": 1.947
+      },
+      {
+        "id": "HL-2199",
+        "score": 1.586
+      },
+      {
+        "id": "HL-2288",
+        "score": 1.432
+      },
+      {
+        "id": "HL-2256",
+        "score": 1.369
+      },
+      {
+        "id": "HL-2169",
+        "score": 1.311
+      },
+      {
+        "id": "HL-2231",
+        "score": 1.297
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "VPN says connected but the DMS and file shares won\u0027t load",
+    "results": [
+      {
+        "id": "HL-2180",
+        "score": 16.807
+      },
+      {
+        "id": "HL-2205",
+        "score": 7.16
+      },
+      {
+        "id": "HL-2199",
+        "score": 6.243
+      },
+      {
+        "id": "HL-2169",
+        "score": 3.987
+      },
+      {
+        "id": "HL-2240",
+        "score": 3.73
+      },
+      {
+        "id": "HL-2256",
+        "score": 3.023
+      },
+      {
+        "id": "HL-2263",
+        "score": 2.114
+      },
+      {
+        "id": "HL-2174",
+        "score": 2.027
+      },
+      {
+        "id": "HL-2297",
+        "score": 1.966
+      },
+      {
+        "id": "HL-2192",
+        "score": 1.959
+      },
+      {
+        "id": "HL-2140",
+        "score": 1.662
+      },
+      {
+        "id": "HL-2248",
+        "score": 1.203
+      },
+      {
+        "id": "HL-2231",
+        "score": 1.065
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Laptop is asking for a BitLocker recovery key",
+    "results": [
+      {
+        "id": "HL-2152",
+        "score": 20.073
+      },
+      {
+        "id": "HL-2288",
+        "score": 2.261
+      },
+      {
+        "id": "HL-2169",
+        "score": 2.231
+      },
+      {
+        "id": "HL-2271",
+        "score": 1.986
+      },
+      {
+        "id": "HL-2256",
+        "score": 1.691
+      },
+      {
+        "id": "HL-2174",
+        "score": 1.586
+      },
+      {
+        "id": "HL-2302",
+        "score": 1.57
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "ticket",
+    "question": "Attorney got a new phone and isn\u0027t getting MFA prompts",
+    "results": [
+      {
+        "id": "HL-2140",
+        "score": 15.859
+      },
+      {
+        "id": "HL-2302",
+        "score": 5.991
+      },
+      {
+        "id": "HL-2282",
+        "score": 4.495
+      },
+      {
+        "id": "HL-2306",
+        "score": 4.207
+      },
+      {
+        "id": "HL-2205",
+        "score": 2.931
+      },
+      {
+        "id": "HL-2152",
+        "score": 2.405
+      },
+      {
+        "id": "HL-2169",
+        "score": 2.289
+      },
+      {
+        "id": "HL-2213",
+        "score": 1.931
+      },
+      {
+        "id": "HL-2180",
+        "score": 1.711
+      },
+      {
+        "id": "HL-2231",
+        "score": 1.438
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "What is an ethical wall and how do we check it before granting access?",
+    "results": [
+      {
+        "id": "law-document-management#Ethical walls",
+        "score": 7.623
+      },
+      {
+        "id": "law-document-management#Overview",
+        "score": 4.544
+      },
+      {
+        "id": "law-document-management#Granting access to a matter",
+        "score": 3.689
+      },
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 2.773
+      },
+      {
+        "id": "law-document-management#Documents opening read-only",
+        "score": 2.269
+      },
+      {
+        "id": "law-document-management#Outlook and Office add-in problems",
+        "score": 1.551
+      },
+      {
+        "id": "law-firewall-network#Internet outage",
+        "score": 1.011
+      },
+      {
+        "id": "law-firewall-network#Remote attorney VPN",
+        "score": 0.962
+      },
+      {
+        "id": "law-user-offboarding#After 90 days",
+        "score": 0.527
+      },
+      {
+        "id": "law-user-offboarding#Overview",
+        "score": 0.522
+      },
+      {
+        "id": "law-user-offboarding#Mailbox and files",
+        "score": 0.472
+      }
+    ]
+  },
+  {
+    "client": "law-office",
+    "kind": "runbook",
+    "question": "What happens to a departed employee\u0027s mailbox after three months?",
+    "results": [
+      {
+        "id": "law-user-offboarding#After 90 days",
+        "score": 5.879
+      },
+      {
+        "id": "law-user-offboarding#On the last day",
+        "score": 3.547
+      },
+      {
+        "id": "law-user-offboarding#Mailbox and files",
+        "score": 3.362
+      },
+      {
+        "id": "law-firewall-network#Guest Wi-Fi",
+        "score": 2.511
+      },
+      {
+        "id": "law-firewall-network#Overview",
+        "score": 2.282
+      },
+      {
+        "id": "law-document-management#Overview",
+        "score": 0.888
+      },
+      {
+        "id": "law-firewall-network#Admin access",
+        "score": 0.76
+      },
+      {
+        "id": "law-document-management#Granting access to a matter",
+        "score": 0.743
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "ticket",
+    "question": "Accountant working from home can\u0027t get into the tax program, it fails before the login screen",
+    "results": [
+      {
+        "id": "LA-3001",
+        "score": 7.465
+      },
+      {
+        "id": "LA-3034",
+        "score": 5.687
+      },
+      {
+        "id": "LA-3019",
+        "score": 5.478
+      },
+      {
+        "id": "LA-3013",
+        "score": 5.381
+      },
+      {
+        "id": "LA-3004",
+        "score": 3.665
+      },
+      {
+        "id": "LA-3007",
+        "score": 3.129
+      },
+      {
+        "id": "LA-3043",
+        "score": 2.182
+      },
+      {
+        "id": "LA-3028",
+        "score": 2.063
+      },
+      {
+        "id": "LA-3037",
+        "score": 1.765
+      },
+      {
+        "id": "LA-3052",
+        "score": 1.727
+      },
+      {
+        "id": "LA-3010",
+        "score": 1.725
+      },
+      {
+        "id": "LA-3031",
+        "score": 1.293
+      },
+      {
+        "id": "LA-3022",
+        "score": 1.129
+      },
+      {
+        "id": "LA-3040",
+        "score": 0.884
+      },
+      {
+        "id": "LA-3049",
+        "score": 0.789
+      },
+      {
+        "id": "LA-3016",
+        "score": 0.779
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "ticket",
+    "question": "A customer of the firm says the password email we sent them is dead",
+    "results": [
+      {
+        "id": "LA-3010",
+        "score": 10.273
+      },
+      {
+        "id": "LA-3037",
+        "score": 6.316
+      },
+      {
+        "id": "LA-3046",
+        "score": 3.969
+      },
+      {
+        "id": "LA-3016",
+        "score": 3.881
+      },
+      {
+        "id": "LA-3028",
+        "score": 1.966
+      },
+      {
+        "id": "LA-3004",
+        "score": 1.876
+      },
+      {
+        "id": "LA-3013",
+        "score": 1.835
+      },
+      {
+        "id": "LA-3019",
+        "score": 1.835
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "ticket",
+    "question": "Customer sent pictures from their phone and the portal refuses them",
+    "results": [
+      {
+        "id": "LA-3010",
+        "score": 3.764
+      },
+      {
+        "id": "LA-3016",
+        "score": 3.408
+      },
+      {
+        "id": "LA-3013",
+        "score": 3.394
+      },
+      {
+        "id": "LA-3031",
+        "score": 1.992
+      },
+      {
+        "id": "LA-3019",
+        "score": 1.835
+      },
+      {
+        "id": "LA-3037",
+        "score": 1.765
+      },
+      {
+        "id": "LA-3043",
+        "score": 1.052
+      },
+      {
+        "id": "LA-3001",
+        "score": 1.015
+      }
+    ]
+  },
+  {
+    "client": "accounting-firm",
+    "kind": "runbook",
+    "question": "How long do we have to keep a client\u0027s tax records?",
+    "results": [
+      {
+        "id": "accounting-backup-retention#Overview",
+        "score": 2.56
+      },
+      {
+        "id": "accounting-backup-retention#Restore an email",
+        "score": 2.558
+      },
+      {
+        "id": "accounting-backup-retention#Retention",
+        "score": 2.535
+      },
+      {
+        "id": "accounting-backup-retention#Restore a file or folder",
+        "score": 2.444
+      },
+      {
+        "id": "accounting-rds#Tax software updates and licensing",
+        "score": 1.477
+      },
+      {
+        "id": "accounting-rds#Connecting",
+        "score": 1.449
+      },
+      {
+        "id": "accounting-rds#Overview",
+        "score": 1.448
+      },
+      {
+        "id": "accounting-client-portal#Overview",
+        "score": 1.412
+      },
+      {
+        "id": "accounting-rds#Slow sessions",
+        "score": 0.934
+      },
+      {
+        "id": "accounting-client-portal#Never use email for client documents",
+        "score": 0.582
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "ticket",
+    "question": "Superintendent is building off outdated blueprints on his tablet",
+    "results": [
+      {
+        "id": "NB-4014",
+        "score": 5.037
+      },
+      {
+        "id": "NB-4017",
+        "score": 3.558
+      },
+      {
+        "id": "NB-4011",
+        "score": 3.233
+      },
+      {
+        "id": "NB-4041",
+        "score": 1.853
+      },
+      {
+        "id": "NB-4029",
+        "score": 1.609
+      },
+      {
+        "id": "NB-4026",
+        "score": 1.546
+      },
+      {
+        "id": "NB-4002",
+        "score": 1.467
+      },
+      {
+        "id": "NB-4023",
+        "score": 1.356
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "ticket",
+    "question": "Jobsite trailer can\u0027t reach the server back at the office but web browsing works",
+    "results": [
+      {
+        "id": "NB-4026",
+        "score": 10.383
+      },
+      {
+        "id": "NB-4002",
+        "score": 2.885
+      },
+      {
+        "id": "NB-4050",
+        "score": 2.794
+      },
+      {
+        "id": "NB-4035",
+        "score": 2.106
+      },
+      {
+        "id": "NB-4008",
+        "score": 1.544
+      },
+      {
+        "id": "NB-4044",
+        "score": 1.45
+      },
+      {
+        "id": "NB-4032",
+        "score": 1.443
+      },
+      {
+        "id": "NB-4005",
+        "score": 1.384
+      },
+      {
+        "id": "NB-4020",
+        "score": 1.241
+      },
+      {
+        "id": "NB-4014",
+        "score": 1.212
+      },
+      {
+        "id": "NB-4011",
+        "score": 1.017
+      },
+      {
+        "id": "NB-4038",
+        "score": 0.905
+      },
+      {
+        "id": "NB-4023",
+        "score": 0.836
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "ticket",
+    "question": "Someone pretending to be our lumber supplier wants payments sent to a new bank account",
+    "results": [
+      {
+        "id": "NB-4047",
+        "score": 11.971
+      },
+      {
+        "id": "NB-4020",
+        "score": 3.702
+      },
+      {
+        "id": "NB-4017",
+        "score": 2.141
+      },
+      {
+        "id": "NB-4050",
+        "score": 1.805
+      },
+      {
+        "id": "NB-4023",
+        "score": 1.562
+      },
+      {
+        "id": "NB-4008",
+        "score": 1.544
+      },
+      {
+        "id": "NB-4029",
+        "score": 1.028
+      },
+      {
+        "id": "NB-4011",
+        "score": 1.017
+      },
+      {
+        "id": "NB-4002",
+        "score": 0.913
+      }
+    ]
+  },
+  {
+    "client": "construction-company",
+    "kind": "runbook",
+    "question": "What do I need to do to get a new trailer online for a job?",
+    "results": [
+      {
+        "id": "construction-onboarding#Overview",
+        "score": 5.416
+      },
+      {
+        "id": "construction-site-connectivity#Setting up a new site trailer",
+        "score": 3.873
+      },
+      {
+        "id": "construction-onboarding#Accounts",
+        "score": 3.499
+      },
+      {
+        "id": "construction-site-connectivity#Closing a site",
+        "score": 2.811
+      },
+      {
+        "id": "construction-site-connectivity#Overview",
+        "score": 2.773
+      },
+      {
+        "id": "construction-site-connectivity#Slow or no internet on site",
+        "score": 2.433
+      },
+      {
+        "id": "construction-onboarding#Devices",
+        "score": 1.541
+      },
+      {
+        "id": "construction-onboarding#First day",
+        "score": 1.529
+      },
+      {
+        "id": "construction-field-tablets#Plans not updating",
+        "score": 1.169
+      }
+    ]
+  },
+  {
+    "client": "vet-clinic",
+    "kind": "ticket",
+    "question": "Radiographs of a dog went missing from the animal\u0027s chart",
+    "results": [
+      {
+        "id": "RV-5024",
+        "score": 4.066
+      },
+      {
+        "id": "RV-5003",
+        "score": 3.831
+      },
+      {
+        "id": "RV-5021",
+        "score": 3.019
+      },
+      {
+        "id": "RV-5051",
+        "score": 1.768
+      },
+      {
+        "id": "RV-5027",
+        "score": 1.367
+      },
+      {
+        "id": "RV-5036",
+        "score": 1.335
+      }
+    ]
+  },
+  {
+    "client": "vet-clinic",
+    "kind": "ticket",
+    "question": "Pet owners aren\u0027t getting their appointment reminder SMS",
+    "results": [
+      {
+        "id": "RV-5009",
+        "score": 8.723
+      },
+      {
+        "id": "RV-5012",
+        "score": 6.025
+      },
+      {
+        "id": "RV-5045",
+        "score": 3.328
+      },
+      {
+        "id": "RV-5015",
+        "score": 2.13
+      }
+    ]
+  },
+  {
+    "client": "vet-clinic",
+    "kind": "ticket",
+    "question": "The X-ray plate went offline right after we swapped the wireless router in that room",
+    "results": [
+      {
+        "id": "RV-5006",
+        "score": 10.679
+      },
+      {
+        "id": "RV-5048",
+        "score": 5.804
+      },
+      {
+        "id": "RV-5018",
+        "score": 4.168
+      },
+      {
+        "id": "RV-5021",
+        "score": 3.257
+      },
+      {
+        "id": "RV-5024",
+        "score": 3.23
+      },
+      {
+        "id": "RV-5003",
+        "score": 3.098
+      },
+      {
+        "id": "RV-5039",
+        "score": 2.577
+      },
+      {
+        "id": "RV-5042",
+        "score": 2.37
+      },
+      {
+        "id": "RV-5033",
+        "score": 2.25
+      },
+      {
+        "id": "RV-5009",
+        "score": 1.635
+      }
+    ]
+  },
+  {
+    "client": "vet-clinic",
+    "kind": "runbook",
+    "question": "How do we get radiographs to a referral hospital?",
+    "results": [
+      {
+        "id": "vet-digital-xray#Sending images to a specialist",
+        "score": 3.893
+      }
+    ]
+  }
+]
