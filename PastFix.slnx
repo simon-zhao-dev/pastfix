@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/PastFix.Cli/PastFix.Cli.csproj" />
     <Project Path="src/PastFix.Core/PastFix.Core.csproj" />
     <Project Path="src/PastFix.Api/PastFix.Api.csproj" />
     <Project Path="src/PastFix.Embeddings/PastFix.Embeddings.csproj" />

@@ -32,7 +32,12 @@ dotnet test --filter "FullyQualifiedName~GoldenQuestionTests"   # one class (or 
 dotnet test tests/PastFix.Api.Tests                  # one project
 dotnet run --project src/PastFix.Api                 # port is printed at startup
 docker compose up -d                                  # local Postgres + pgvector
+dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run   # what would be embedded; no key
 ```
+
+`embed` without `--dry-run` sends text to OpenRouter and needs `OpenRouter:ApiKey` in user-secrets (shared with the
+API). It writes `data/clients/<id>/embeddings/<slug>.jsonl` and
+`tests/PastFix.Core.Tests/embeddings/<slug>/*.embeddings.jsonl`, reusing every vector whose text is unchanged.
 
 CI (`.github/workflows/ci.yml`) runs restore, a Release build, and `dotnet test` with detailed logging. It has no
 secrets.
@@ -50,7 +55,7 @@ secrets.
 - **Search modes:** `ISearchIndex<T>` is either `Bm25Index` (keyword) or `HybridIndex` (BM25 + vectors fused with
   `ReciprocalRankFusion`; `EmbeddingsOnly` turns the BM25 half off for comparisons). Hybrid mode requires every
   client's `embeddings.jsonl` to match the model and the current content; otherwise `EmbeddingCache` fails at load.
-- **Indexed text:** in `ClientPartition.Load`, titles, tags and headings are repeated on purpose to weight them more
+- **Indexed text:** in `ClientPartition.Create`, titles, tags and headings are repeated on purpose to weight them more
   heavily. Changing that text, `Tokenizer` or `Bm25Index` changes keyword rankings (see the rules below).
 - **Data folder:** `DataFolder.Resolve` uses the `DataPath` setting, or else walks up from the current or base
   directory to the nearest `data/clients.json`. That is how tests and `dotnet run` find the data from a clone.
@@ -70,8 +75,9 @@ secrets.
 ## Leftovers from msp-runbook-mcp
 
 These are carried over and not yet adapted; fix them when you touch the code nearby:
-- `EmbeddingCache.RebuildCommand` points at `src/PastFix.Cli`, which does not exist yet. The error message around it
-  says to run it in the msp-runbook-mcp repo, which is still true for the nomic vectors.
+- The loader still reads `data/clients/<id>/embeddings.jsonl` (nomic), not the per-model layout `embed` writes, and
+  its "out of date" message still says to rebuild in the msp-runbook-mcp repo. Both change when the loader learns
+  the per-model layout (task 6a of the milestone 1 plan).
 - `/api/health` always reports `SearchMode: "keyword"`.
 
 ## Rules
