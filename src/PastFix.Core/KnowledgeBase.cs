@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using PastFix.Core.Loading;
 using PastFix.Core.Search;
@@ -25,36 +24,35 @@ public sealed partial class KnowledgeBase
     public IReadOnlyList<ClientInfo> Clients { get; }
 
     /// <summary>
-    /// Loads all clients. Without <paramref name="hybrid"/>, search uses keywords only. With it, every client must
-    /// have up-to-date stored vectors, or loading fails.
+    /// Loads all clients from a data folder. Without <paramref name="hybrid"/>, search uses keywords only. With it,
+    /// every client must have up-to-date stored vectors, or loading fails.
     /// </summary>
-    public static KnowledgeBase Load(string dataRoot, HybridSearchOptions? hybrid = null)
+    public static KnowledgeBase Load(string dataRoot, HybridSearchOptions? hybrid = null) =>
+        Build(DataFiles.Read(dataRoot, withVectors: hybrid is not null), hybrid);
+
+    /// <summary>
+    /// Builds each client's indexes from data read from anywhere, such as files or a database. With
+    /// <paramref name="hybrid"/>, each client's vectors are checked against its own runbooks and tickets first.
+    /// </summary>
+    public static KnowledgeBase Build(IReadOnlyList<ClientData> clients, HybridSearchOptions? hybrid = null)
     {
-        var root = Path.GetFullPath(dataRoot);
-        var clientsFile = Path.Combine(root, "clients.json");
-        if (!File.Exists(clientsFile))
-        {
-            throw new FileNotFoundException($"clients.json not found in '{root}'.", clientsFile);
-        }
-
-        var infos = JsonSerializer.Deserialize<List<ClientInfo>>(
-            File.ReadAllText(clientsFile),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
-
         var partitions = new Dictionary<string, ClientPartition>(StringComparer.OrdinalIgnoreCase);
-        foreach (var info in infos)
+        foreach (var client in clients)
         {
-            if (!SafeId().IsMatch(info.Id))
-            {
-                throw new FormatException(
-                    $"Client ID '{info.Id}' is invalid. Use lowercase letters, digits and hyphens.");
-            }
-
-            var clientFolder = Path.Combine(root, "clients", info.Id);
-            partitions[info.Id] = ClientPartition.Load(info, clientFolder, root, hybrid);
+            CheckClientId(client.Info.Id);
+            partitions[client.Info.Id] = ClientPartition.Create(client, hybrid);
         }
 
         return new KnowledgeBase(partitions);
+    }
+
+    /// <summary>Client IDs become folder names and keys, so only lowercase letters, digits and hyphens are allowed.</summary>
+    internal static void CheckClientId(string id)
+    {
+        if (!SafeId().IsMatch(id))
+        {
+            throw new FormatException($"Client ID '{id}' is invalid. Use lowercase letters, digits and hyphens.");
+        }
     }
 
     /// <summary>The client guard. Throws unless the ID names exactly one known client.</summary>
@@ -206,11 +204,19 @@ public sealed class ClientPartition
     /// <summary>Everything of this client's that hybrid search needs a vector for.</summary>
     public IReadOnlyList<EmbeddingItem> EmbeddingItems => GetEmbeddingItems(Runbooks.Values, Tickets);
 
-    public static ClientPartition Load(
-        ClientInfo info, string clientFolder, string dataRoot, HybridSearchOptions? hybrid = null)
+    public static ClientPartition Create(ClientData data, HybridSearchOptions? hybrid = null)
     {
-        var runbooks = LoadRunbooks(info, clientFolder, dataRoot);
-        var tickets = LoadTickets(info, clientFolder);
+        var info = data.Info;
+        var runbooks = new Dictionary<string, Runbook>(StringComparer.OrdinalIgnoreCase);
+        foreach (var runbook in data.Runbooks)
+        {
+            if (!runbooks.TryAdd(runbook.Id, runbook))
+            {
+                throw new FormatException($"Duplicate runbook ID '{runbook.Id}' for client '{info.Id}'.");
+            }
+        }
+
+        var tickets = data.Tickets.ToList();
 
         ISearchIndex<(Runbook Runbook, RunbookSection Section)> runbookIndex;
         ISearchIndex<Ticket> ticketIndex;
@@ -221,12 +227,12 @@ public sealed class ClientPartition
         }
         else
         {
-            // Only this client's own file is opened, and its vectors only go into this client's indexes.
-            var cache = EmbeddingCache.Load(
-                Path.Combine(clientFolder, EmbeddingsFileName),
+            // Only this client's own vectors are used, and only after they match this client's own text exactly.
+            var cache = data.Vectors
+                ?? throw new EmbeddingCacheException($"There are no stored vectors for client '{info.Id}'.");
+            cache.Validate(
                 EmbeddingCacheHeader.ForDocuments(hybrid.Model, hybrid.ModelDigest),
-                GetEmbeddingItems(runbooks.Values, tickets),
-                $"{EmbeddingCache.RebuildCommand} --DataPath \"{dataRoot}\"");
+                GetEmbeddingItems(runbooks.Values, tickets));
 
             runbookIndex = new HybridIndex<(Runbook Runbook, RunbookSection Section)>(
                 hybrid,
@@ -256,34 +262,6 @@ public sealed class ClientPartition
         }
 
         return new ClientPartition(info, runbooks, tickets, runbookIndex, ticketIndex);
-    }
-
-    private static Dictionary<string, Runbook> LoadRunbooks(ClientInfo info, string clientFolder, string dataRoot)
-    {
-        var runbooks = new Dictionary<string, Runbook>(StringComparer.OrdinalIgnoreCase);
-        var runbookFolder = Path.Combine(clientFolder, "runbooks");
-        if (Directory.Exists(runbookFolder))
-        {
-            foreach (var file in Directory.EnumerateFiles(runbookFolder, "*.md").Order(StringComparer.Ordinal))
-            {
-                var relative = Path.GetRelativePath(dataRoot, file);
-                var runbook = RunbookParser.Parse(File.ReadAllText(file), info.Id, relative);
-                if (!runbooks.TryAdd(runbook.Id, runbook))
-                {
-                    throw new FormatException($"Duplicate runbook ID '{runbook.Id}' for client '{info.Id}'.");
-                }
-            }
-        }
-
-        return runbooks;
-    }
-
-    private static List<Ticket> LoadTickets(ClientInfo info, string clientFolder)
-    {
-        var ticketFile = Path.Combine(clientFolder, "tickets.csv");
-        return File.Exists(ticketFile)
-            ? TicketCsvParser.Parse(File.ReadAllText(ticketFile), info.Id).ToList()
-            : [];
     }
 
     private static List<EmbeddingItem> GetEmbeddingItems(IEnumerable<Runbook> runbooks, IEnumerable<Ticket> tickets) =>
