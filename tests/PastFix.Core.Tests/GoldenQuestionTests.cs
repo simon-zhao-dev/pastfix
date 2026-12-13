@@ -13,7 +13,7 @@ namespace PastFix.Core.Tests;
 public class GoldenQuestionTests(ITestOutputHelper output)
 {
     // Raise this as search improves. Fails the build if quality drops below it.
-    private const double MinimumHitAt3 = 0.85;
+    internal const double MinimumHitAt3 = 0.85;
 
     private static readonly Row<GoldenQuestion>[] Rows =
     [
@@ -75,7 +75,7 @@ public class GoldenQuestionTests(ITestOutputHelper output)
     }
 
     // Confirmed on Dec 11, 2026, before any results. Ticket-ID questions are reported but not gated.
-    private const double MinimumHitAt3Exact = 0.75;
+    internal const double MinimumHitAt3Exact = 0.75;
 
     // Every row except the last counts only the gated questions, so the rows add up to "All".
     private static readonly Row<ExactTermQuestion>[] ExactRows =

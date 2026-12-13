@@ -57,6 +57,29 @@ tie.
 and that model's hybrid is reported without a gate. The model, embedded text and fusion settings are not changed
 after results are seen, and the keyword gates are never lowered.
 
+## Results for milestone 1
+
+Measured on December 13, 2026 with the settings above, which were committed in `17bc315` before either run.
+Nothing was changed or re-run after. Each cell is hit@1 / hit@3.
+
+| Questions | Keyword | nomic (reference): embeddings only | nomic: hybrid | text-embedding-3-small: embeddings only | text-embedding-3-small: hybrid | qwen3-embedding-8b: embeddings only | qwen3-embedding-8b: hybrid |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Original, all (39) | 33 / 39 | 38 / 39 | 37 / 39 | 38 / 39 | 36 / 39 | 38 / 39 | **37** / 39 |
+| Original, close (27) | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 |
+| Original, reworded (12) | 6 / 12 | 11 / 12 | 10 / 12 | 11 / 12 | 9 / 12 | 11 / 12 | 10 / 12 |
+| Exact terms, gated (18) | 16 / 18 | 11 / 18 | 15 / 18 | 14 / 18 | 17 / 18 | 13 / 18 | 15 / 18 |
+| Ticket IDs, not gated (2) | 1 / 1 of 2 | 0 / 1 of 2 | 0 / 1 of 2 | 0 / 0 of 2 | 0 / 1 of 2 | 0 / 1 of 2 | 0 / 1 of 2 |
+
+- **Gates:** both models pass both hybrid gates (hit@3 39/39 on the original questions against 0.85, and 18/18 on
+  the gated exact-term questions against 0.75), so both are gated in the tests. Keyword results are unchanged.
+- **Default:** `qwen/qwen3-embedding-8b`. By the rule above, its hybrid hit@1 on the original 39 is 37, against
+  36 for text-embedding-3-small; no tie, so price didn't decide it. `OpenRouter:EmbeddingModel` in the API's
+  `appsettings.json` is set to it, and a test checks that it matches the rule's choice on the pinned numbers.
+- **Worth knowing:** on exact terms, text-embedding-3-small's hybrid did best (17/18 at hit@1), but the rule was
+  fixed on the original questions before the runs, and it stays that way. Ticket IDs still need the exact lookup.
+- **Cost:** embedding all 228 texts cost $0.000206 with text-embedding-3-small and $0.000119 with
+  qwen3-embedding-8b.
+
 ## Run it
 
 Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download). Docker for the database later in milestone 1.
