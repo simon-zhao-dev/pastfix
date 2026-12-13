@@ -2,7 +2,7 @@ using PastFix.Core;
 using PastFix.Core.Loading;
 using PastFix.Core.Search;
 
-namespace PastFix.Core.Tests;
+namespace PastFix.TestSupport;
 
 /// <summary>Looks up the stored vector of a test question instead of running a model. Any other query is an error.</summary>
 public sealed class CachedQueryEmbedder(IReadOnlyList<EmbeddingCache> questionSets) : IQueryEmbedder

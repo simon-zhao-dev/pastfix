@@ -97,7 +97,7 @@ public class LoaderTests
         var built = KnowledgeBase.Build(rows);
 
         Assert.Equal(TestData.KnowledgeBase.Clients, built.Clients);
-        Assert.Equal(KeywordRankingTests.Rank(TestData.KnowledgeBase), KeywordRankingTests.Rank(built), new RankingComparer());
+        Assert.True(KeywordRankings.SameRankings(KeywordRankings.Rank(TestData.KnowledgeBase), KeywordRankings.Rank(built)));
     }
 
     [Fact]
@@ -132,17 +132,6 @@ public class LoaderTests
         var ex = Assert.Throws<EmbeddingCacheException>(() => KnowledgeBase.Build([data], hybrid));
 
         Assert.Contains("client-a", ex.Message);
-    }
-
-    // Rankings hold lists, which records compare by reference; compare their contents instead.
-    private sealed class RankingComparer : IEqualityComparer<KeywordRankingTests.QuestionRanking>
-    {
-        public bool Equals(KeywordRankingTests.QuestionRanking? x, KeywordRankingTests.QuestionRanking? y) =>
-            x is not null && y is not null
-            && (x.Client, x.Kind, x.Question) == (y.Client, y.Kind, y.Question)
-            && x.Results.SequenceEqual(y.Results);
-
-        public int GetHashCode(KeywordRankingTests.QuestionRanking obj) => obj.Question.GetHashCode();
     }
 
     [Fact]

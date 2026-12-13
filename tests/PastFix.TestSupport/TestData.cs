@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using PastFix.Core;
 using PastFix.Core.Search;
 
-namespace PastFix.Core.Tests;
+namespace PastFix.TestSupport;
 
 /// <summary>Loads the repo's demo data once for all tests, in each search mode and for each model.</summary>
 public static class TestData
