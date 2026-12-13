@@ -2,9 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/PastFix.Core/PastFix.Core.csproj" />
     <Project Path="src/PastFix.Api/PastFix.Api.csproj" />
+    <Project Path="src/PastFix.Embeddings/PastFix.Embeddings.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PastFix.Core.Tests/PastFix.Core.Tests.csproj" />
     <Project Path="tests/PastFix.Api.Tests/PastFix.Api.Tests.csproj" />
+    <Project Path="tests/PastFix.Embeddings.Tests/PastFix.Embeddings.Tests.csproj" />
   </Folder>
 </Solution>
