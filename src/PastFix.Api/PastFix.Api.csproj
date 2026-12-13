@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PastFix.Core\PastFix.Core.csproj" />
+    <ProjectReference Include="..\PastFix.Storage\PastFix.Storage.csproj" />
+    <ProjectReference Include="..\PastFix.Embeddings\PastFix.Embeddings.csproj" />
   </ItemGroup>
 
 </Project>

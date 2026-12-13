@@ -18,12 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PastFix.Api\PastFix.Api.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- The same golden questions as the core tests, so the API can be checked against the library. -->
-    <None Include="..\PastFix.Core.Tests\golden-questions.json" Link="golden-questions.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\PastFix.Core.Tests\golden-questions-exact.json" Link="golden-questions-exact.json" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\PastFix.TestSupport\PastFix.TestSupport.csproj" />
   </ItemGroup>
 
 </Project>

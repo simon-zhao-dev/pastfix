@@ -38,6 +38,43 @@ public sealed class EmbeddingCacheTests : IDisposable
     }
 
     [Fact]
+    public void Entries_round_trip_through_FromEntries()
+    {
+        WriteAAndB();
+        var file = EmbeddingCache.Read(CachePath);
+
+        var copy = EmbeddingCache.FromEntries(file.Header, file.Entries, "database (client 'c')", "load");
+
+        Assert.Equal(file.Header, copy.Header);
+        Assert.Equal(new[] { 0.1f, -2.5f }, copy.VectorFor(A));
+        Assert.Equal(EmbeddingCache.HashOf(A), Assert.Single(copy.Entries, e => e.Id == A.Id).Hash);
+    }
+
+    [Fact]
+    public void FromEntries_then_Validate_reports_changed_items_with_its_source()
+    {
+        WriteAAndB();
+        var file = EmbeddingCache.Read(CachePath);
+        var copy = EmbeddingCache.FromEntries(file.Header, file.Entries, "database (client 'c')", "pastfix load");
+        var changedB = B with { Text = "Tablet stolen" };
+
+        var message = Assert.Throws<EmbeddingCacheException>(() => copy.Validate(Header, [A, changedB])).Message;
+
+        Assert.Contains("database (client 'c')", message);
+        Assert.Contains("Changed or new: ticket:B", message);
+        Assert.Contains("pastfix load", message);
+    }
+
+    [Fact]
+    public void FromEntries_rejects_a_vector_of_the_wrong_size()
+    {
+        var message = Assert.Throws<EmbeddingCacheException>(() => EmbeddingCache.FromEntries(
+            Header, [("ticket:A", EmbeddingCache.HashOf(A), [1f, 2f, 3f])], "database (client 'c')", "load")).Message;
+
+        Assert.Contains("ticket:A", message);
+    }
+
+    [Fact]
     public void Windows_line_breaks_do_not_change_the_text()
     {
         var unix = new RunbookSection("Steps", "steps", "One.\nTwo.");

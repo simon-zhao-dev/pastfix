@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>PastFix.Cli</RootNamespace>
+    <!-- The same secrets as the API, so one "dotnet user-secrets set" serves both. -->
+    <UserSecretsId>pastfix-api-7c1d2e4a</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PastFix.Core\PastFix.Core.csproj" />
+    <ProjectReference Include="..\PastFix.Embeddings\PastFix.Embeddings.csproj" />
+    <ProjectReference Include="..\PastFix.Storage\PastFix.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The local docker-compose database. Its password is local-only and already in docker-compose.yml. -->
+    <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -25,47 +25,148 @@ and now evolve independently.
 - [ ] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
 - [ ] **Milestone 3: live on Azure.** Public demo with rate limits and cost tracking.
 
+## Hybrid settings for milestone 1
+
+Fixed on December 13, 2026, **before either model was run**, and not to be changed after results are seen. The
+values are pinned in code (`EmbeddingModels`, `DefaultModelRule`) by `PreregistrationTests`.
+
+| Setting | openai/text-embedding-3-small | qwen/qwen3-embedding-8b |
+| --- | --- | --- |
+| Dimensions | 1536 (native), sent as `dimensions` | 4096 (native), not sent |
+| Document prefix | none | none ("No need to add instruction for retrieval documents") |
+| Query prefix | none ([OpenAI's guide](https://developers.openai.com/api/docs/guides/embeddings) recommends none) | `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:` (word for word from the [model card](https://huggingface.co/Qwen/Qwen3-Embedding-8B); `\n` is a line break) |
+| Version label in the cache header | `openai/text-embedding-3-small@2024-01-25` | `qwen/qwen3-embedding-8b@deepinfra` |
+| OpenRouter routing | `provider: { only: ["openai", "azure"], data_collection: "deny" }` | `provider: { order: ["deepinfra"], allow_fallbacks: false, data_collection: "deny" }` |
+| Price per million input tokens (OpenRouter, 2026-12-13) | $0.02 | $0.01 |
+
+The same for both models:
+- **Embedded text:** runbook `title`, `heading`, `body`; ticket `title`, `description`, `resolution`; one per line,
+  with no keyword boost, tags or category (`EmbeddingItem`). Queries are the question as typed, plus the model's
+  query prefix.
+- **Fusion:** reciprocal rank fusion with k = 60, over the full BM25 ranking (k1 = 1.2, b = 0.75, the boosted
+  keyword text) and the full embedding ranking. Ties go to the better embedding rank, then the lower ID.
+- **Evaluation:** the unchanged question files (39 original, 20 exact-term), hit@1 and hit@3. Gates are 0.85
+  (original) and 0.75 (exact terms, 18 gated). The 2 ticket-ID questions are not gated. msp-runbook-mcp's nomic
+  vectors are kept and measured alongside as a reference.
+
+**Default model rule:** the default is the model with the best hybrid hit@1 on the original 39 questions. On a tie,
+the cheaper model wins (qwen3-embedding-8b at $0.01 over text-embedding-3-small at $0.02). Nothing else breaks a
+tie.
+
+**If a model misses a hybrid gate:** its results are published as they are, keyword stays the default search mode,
+and that model's hybrid is reported without a gate. The model, embedded text and fusion settings are not changed
+after results are seen, and the keyword gates are never lowered.
+
+## Results for milestone 1
+
+Measured on December 13, 2026 with the settings above, which were committed in `17bc315` before either run.
+Nothing was changed or re-run after. Each cell is hit@1 / hit@3.
+
+| Questions | Keyword | nomic (reference): embeddings only | nomic: hybrid | text-embedding-3-small: embeddings only | text-embedding-3-small: hybrid | qwen3-embedding-8b: embeddings only | qwen3-embedding-8b: hybrid |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Original, all (39) | 33 / 39 | 38 / 39 | 37 / 39 | 38 / 39 | 36 / 39 | 38 / 39 | **37** / 39 |
+| Original, close (27) | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 | 27 / 27 |
+| Original, reworded (12) | 6 / 12 | 11 / 12 | 10 / 12 | 11 / 12 | 9 / 12 | 11 / 12 | 10 / 12 |
+| Exact terms, gated (18) | 16 / 18 | 11 / 18 | 15 / 18 | 14 / 18 | 17 / 18 | 13 / 18 | 15 / 18 |
+| Ticket IDs, not gated (2) | 1 / 1 of 2 | 0 / 1 of 2 | 0 / 1 of 2 | 0 / 0 of 2 | 0 / 1 of 2 | 0 / 1 of 2 | 0 / 1 of 2 |
+
+- **Gates:** both models pass both hybrid gates (hit@3 39/39 on the original questions against 0.85, and 18/18 on
+  the gated exact-term questions against 0.75), so both are gated in the tests. Keyword results are unchanged.
+- **Default:** `qwen/qwen3-embedding-8b`. By the rule above, its hybrid hit@1 on the original 39 is 37, against
+  36 for text-embedding-3-small; no tie, so price didn't decide it. `OpenRouter:EmbeddingModel` in the API's
+  `appsettings.json` is set to it, and a test checks that it matches the rule's choice on the pinned numbers.
+- **Worth knowing:** on exact terms, text-embedding-3-small's hybrid did best (17/18 at hit@1), but the rule was
+  fixed on the original questions before the runs, and it stays that way. Ticket IDs still need the exact lookup.
+- **Cost:** embedding all 228 texts cost $0.000206 with text-embedding-3-small and $0.000119 with
+  qwen3-embedding-8b.
+
 ## Run it
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download). Docker for the database later in milestone 1.
+Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) and Docker (for Postgres with pgvector).
 
 ```bash
-dotnet build
-dotnet test
-dotnet run --project src/PastFix.Api
+docker compose up -d                       # local Postgres + pgvector
+dotnet run --project src/PastFix.Api       # http://localhost:5180
 ```
+
+In Development (the default for `dotnet run`), the API creates the tables and loads `data/` into the database at
+startup, so this works on a fresh clone and the database always matches the files. Outside Development nothing is
+loaded at startup; `dotnet run --project src/PastFix.Cli -- load` fills the database instead. If the database isn't
+running, the API stops at startup and says so.
 
 Then try:
 
 ```bash
-curl http://localhost:5000/api/health
-curl http://localhost:5000/api/clients
-curl "http://localhost:5000/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing"
-curl http://localhost:5000/api/clients/dental-clinic/tickets/DC-1042
+curl http://localhost:5180/api/health
+curl http://localhost:5180/api/clients
+curl "http://localhost:5180/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing"
+curl http://localhost:5180/api/clients/dental-clinic/tickets/DC-1042
 ```
 
-The port is printed when the API starts; it may differ from 5000.
+Tests:
+
+```bash
+dotnet test                                # everything; needs Docker running
+dotnet test tests/PastFix.Core.Tests       # search core only; no Docker
+```
+
+The storage and API tests start their own Postgres container (Testcontainers), with a fresh database per test class,
+so they never touch your local `pastfix` database. The core tests read the files in `data/` and need no Docker.
 
 ## API
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/health` | Status, number of clients, search mode |
+| `GET /api/health` | Status, number of clients, search mode (`keyword` or `hybrid`) and embedding model (null in keyword mode) |
 | `GET /api/clients` | Client IDs and names |
 | `GET /api/clients/{clientId}/runbooks/search?q=&max=` | Ranked runbook sections for one client |
 | `GET /api/clients/{clientId}/runbooks/{runbookId}?section=` | Full text of a runbook or one section |
 | `GET /api/clients/{clientId}/tickets/search?q=&max=` | Past tickets that match a problem |
 | `GET /api/clients/{clientId}/tickets/{ticketId}` | Exact lookup of one ticket by ID |
 
-Errors use the standard problem format (RFC 7807): `400` for a missing query, unknown client or invalid ID,
-`404` for a ticket that doesn't exist in that client.
+Errors use the standard problem format (RFC 7807): `400` for a missing or too long query (over 1,000 characters),
+an unknown client or an invalid ID; `404` for a ticket that doesn't exist in that client; `503` when hybrid search
+can't reach the embedding service. Hybrid search never falls back to keywords on its own: a 503 says so instead.
+
+### Search mode
+
+`Search:Mode` is `keyword` (the default) or `hybrid`. Hybrid needs `OpenRouter:ApiKey` and uses
+`OpenRouter:EmbeddingModel`, which is `qwen-qwen3-embedding-8b` (chosen by the rule above). Only the measured
+OpenRouter models are accepted. The API checks all of this at startup and stops with a message if anything is
+missing, so a misconfigured server never starts.
+
+```bash
+Search__Mode=hybrid dotnet run --project src/PastFix.Api   # needs the key in user-secrets
+```
 
 **Client isolation is the core rule.** Every route is scoped to one client, and the client guard runs before any
-search, so a request can never see another client's data.
+search, so a request can never see another client's data. In the database, every key starts with the client ID, child
+rows can't point at another client's data, and every query filters on the client. Row-level security in Postgres is
+planned for milestone 3, with the Azure deployment.
+
+## Commands
+
+```bash
+dotnet run --project src/PastFix.Cli -- load                                   # data/ into Postgres
+dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run         # what would be embedded
+dotnet run --project src/PastFix.Cli -- embed --model <slug>                   # needs the OpenRouter key
+```
+
+- **`load`** creates or updates the tables, then replaces all data in one transaction with `data/` and every model's
+  stored vectors. Each vector file is checked against its client's text first, so the database never holds vectors
+  for text that has changed. `--DataPath` and `--ConnectionString` point it elsewhere.
+- **`embed`** brings one model's vectors up to date for every client and every golden question. Only text without a
+  stored vector is sent, so a changed ticket costs one call. Before sending, it re-embeds three stored texts and stops
+  if the model behind the name has changed. `--all` embeds everything again.
+- **Vectors are stored per model:** `data/clients/<id>/embeddings/<slug>.jsonl` and
+  `tests/PastFix.Core.Tests/embeddings/<slug>/`. The slugs are `openai-text-embedding-3-small`,
+  `qwen-qwen3-embedding-8b`, and `nomic-embed-text-v1.5`, msp-runbook-mcp's vectors, kept as a reference (they can't
+  serve queries here). CI checks every committed vector against the data without calling any model.
 
 ## Secrets
 
-The OpenRouter key is needed from milestone 1's embedding step onwards. Never commit it:
+The OpenRouter key is needed only for `embed` and for hybrid search. Keyword mode, `load` and every test run
+without it. Never commit it:
 
 ```bash
 dotnet user-secrets --project src/PastFix.Api set "OpenRouter:ApiKey" "<your key>"

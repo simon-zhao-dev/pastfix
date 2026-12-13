@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PastFix.Embeddings</RootNamespace>
+  </PropertyGroup>
+
+  <!-- Embedding models over the network. Kept out of PastFix.Core, which has no NuGet packages. -->
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="11.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PastFix.Core\PastFix.Core.csproj" />
+  </ItemGroup>
+
+</Project>

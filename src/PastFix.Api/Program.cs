@@ -1,14 +1,10 @@
 using PastFix.Api;
-using PastFix.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Data folder: DataPath setting, or the nearest data/clients.json above the app (works from a clone).
-var dataPath = DataFolder.Resolve(builder.Configuration["DataPath"]);
-
-// Milestone 1 starts in keyword mode. Hybrid search (OpenRouter embeddings) and Postgres + pgvector
-// replace this in-memory load as the milestone progresses.
-builder.Services.AddSingleton(KnowledgeBase.Load(dataPath));
+// The knowledge base comes from Postgres (ConnectionStrings:PastFix). In Development it first loads data/ into the
+// database, so `docker compose up -d` then `dotnet run` works on a fresh clone.
+builder.Services.AddKnowledgeBase();
 
 builder.Services.AddProblemDetails();
 
@@ -17,6 +13,9 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.WithOrigins(allowedOrigins).AllowAnyHeader().WithMethods("GET")));
 
 var app = builder.Build();
+
+// Before the first request, so a database or data problem stops startup instead of failing requests.
+await KnowledgeBaseStartup.InitializeAsync(app);
 
 app.UseMiddleware<ErrorMapping>();
 app.UseCors();

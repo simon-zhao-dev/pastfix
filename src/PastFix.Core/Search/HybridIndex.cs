@@ -34,7 +34,8 @@ public sealed class HybridIndex<T> : ISearchIndex<T>
         _items.Add(item);
     }
 
-    public IReadOnlyList<(T Item, double Score)> Search(string query, int maxResults)
+    public async Task<IReadOnlyList<(T Item, double Score)>> SearchAsync(
+        string query, int maxResults, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(query) || _items.Count == 0 || maxResults <= 0)
         {
@@ -42,7 +43,7 @@ public sealed class HybridIndex<T> : ISearchIndex<T>
         }
 
         var keywordRanking = _options.EmbeddingsOnly ? [] : RankByKeywords(query);
-        var embeddingRanking = _vectors.Rank(_options.Embedder.EmbedQuery(query));
+        var embeddingRanking = _vectors.Rank(await _options.Embedder.EmbedQueryAsync(query, cancellationToken));
 
         // RRF scores are small and close together, so they need more decimals than BM25 scores.
         return ReciprocalRankFusion.Fuse(keywordRanking, embeddingRanking, _options.RrfK)

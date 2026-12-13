@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "http": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5180",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__PastFix": "Host=localhost;Database=pastfix;Username=pastfix;Password=pastfix-local-only",
+        "Database__LoadDataFolderOnStartup": "true"
+      }
+    }
+  }
+}
