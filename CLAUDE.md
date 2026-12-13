@@ -58,7 +58,9 @@ secrets.
 
 - **Startup:** `KnowledgeBaseStartup` builds one `KnowledgeBase` from Postgres (`KnowledgeStore` → `Build`, keyword mode
   for now) before the first request; any database or data problem stops startup. With
-  `Database:LoadDataFolderOnStartup` (Development only) it first migrates and loads `data/`, as `load` does.
+  `Database:LoadDataFolderOnStartup` it first migrates and loads `data/`, as `load` does. The Development settings
+  (that flag and the local connection string) are in `Properties/launchSettings.json`, because
+  `appsettings.Development.json` is gitignored.
 - **Request flow:** the `KnowledgeBase` singleton →
   `Endpoints.cs` routes under `/api/clients/{clientId}` call `KnowledgeBase` methods → each method calls
   `GetClient` (the client guard) first and gets back a `ClientPartition` → core exceptions turn into RFC 7807
