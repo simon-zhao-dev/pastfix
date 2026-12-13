@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PastFix.Core/PastFix.Core.csproj" />
+    <Project Path="src/PastFix.Api/PastFix.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PastFix.Core.Tests/PastFix.Core.Tests.csproj" />
+    <Project Path="tests/PastFix.Api.Tests/PastFix.Api.Tests.csproj" />
+  </Folder>
+</Solution>

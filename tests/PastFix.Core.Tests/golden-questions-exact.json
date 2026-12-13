@@ -1,0 +1,22 @@
+[
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "windows-error", "style": "bare",     "question": "0x80070005", "expected": "DC-1133" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "windows-error", "style": "bare",     "question": "0x80070057", "expected": "DC-1137" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "windows-error", "style": "sentence", "question": "Why does Windows update fail with 0x80070643 on the front desk PC?", "expected": "DC-1141" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "windows-error", "style": "sentence", "question": "How do I fix 0x80070057 when updates won't install?", "expected": "DC-1137" },
+  { "client": "law-office",           "kind": "ticket",  "termType": "signin-error",  "style": "bare",     "question": "AADSTS50076", "expected": "HL-2302" },
+  { "client": "law-office",           "kind": "ticket",  "termType": "signin-error",  "style": "bare",     "question": "AADSTS50079", "expected": "HL-2306" },
+  { "client": "law-office",           "kind": "ticket",  "termType": "signin-error",  "style": "sentence", "question": "Why is an attorney getting AADSTS50076 at sign-in?", "expected": "HL-2302" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "kb-article",    "style": "bare",     "question": "KB5034441", "expected": "DC-1141" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "kb-article",    "style": "sentence", "question": "Why won't KB 5034441 install?", "expected": "DC-1141" },
+  { "client": "dental-clinic",        "kind": "runbook", "termType": "hostname",      "style": "bare",     "question": "BSD-NAS01", "expected": "dental-backup-setup" },
+  { "client": "law-office",           "kind": "ticket",  "termType": "hostname",      "style": "sentence", "question": "Why can't anyone print to HL-PRN01?", "expected": "HL-2146" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "hostname",      "style": "sentence", "question": "BSD-SRV01 is low on disk space again, what did we do last time?", "expected": "DC-1095" },
+  { "client": "construction-company", "kind": "ticket",  "termType": "serial",        "style": "bare",     "question": "Q2KN-7HDF-3W9P", "expected": "NB-4050" },
+  { "client": "vet-clinic",           "kind": "ticket",  "termType": "serial",        "style": "bare",     "question": "2307A1452", "expected": "RV-5051" },
+  { "client": "accounting-firm",      "kind": "ticket",  "termType": "serial",        "style": "sentence", "question": "What's wrong with laptop LLA-0042?", "expected": "LA-3049" },
+  { "client": "construction-company", "kind": "runbook", "termType": "model-version", "style": "bare",     "question": "MX67C", "expected": "construction-site-connectivity" },
+  { "client": "construction-company", "kind": "ticket",  "termType": "model-version", "style": "sentence", "question": "How do we send the MX67C back after the job?", "expected": "NB-4035" },
+  { "client": "accounting-firm",      "kind": "ticket",  "termType": "model-version", "style": "sentence", "question": "Why is the tax software acting up since 26.3.1?", "expected": "LA-3052" },
+  { "client": "dental-clinic",        "kind": "ticket",  "termType": "ticket-id",     "style": "bare",     "question": "DC-1042", "expected": "DC-1042" },
+  { "client": "law-office",           "kind": "ticket",  "termType": "ticket-id",     "style": "sentence", "question": "What was the fix in HL-2205?", "expected": "HL-2205" }
+]
