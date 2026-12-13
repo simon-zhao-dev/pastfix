@@ -18,8 +18,9 @@ app, milestone 3 public demo on Azure.
   problem responses in `ErrorMapping.cs`.
 - `tests/PastFix.Core.Tests`: the copied core tests, including both golden-question sets.
 - `tests/PastFix.Api.Tests`: endpoint tests and `ApiParityTests` (the API must rank exactly like the library).
-- `data/`: synthetic demo data for 5 fictional clients. The `embeddings.jsonl` files and question vectors were made
-  with `nomic-embed-text:v1.5` in msp-runbook-mcp; milestone 1 replaces them with an OpenRouter embedding model.
+- `data/`: synthetic demo data for 5 fictional clients. Stored vectors are kept per model, in
+  `data/clients/<id>/embeddings/<slug>.jsonl` and `tests/PastFix.Core.Tests/embeddings/<slug>/` (paths come from
+  `EmbeddingPaths`). The `nomic-embed-text-v1.5` set was made with Ollama in msp-runbook-mcp and is kept as a reference.
 - `web/`: Angular app (milestone 2). `docker-compose.yml`: local Postgres + pgvector (milestone 1).
 
 ## Commands
@@ -50,11 +51,12 @@ secrets.
   responses in `ErrorMapping`: `ClientAccessException` → 400, `ItemNotFoundException` → 404,
   `SearchUnavailableException` → 503.
 - **Partitioning:** `KnowledgeBase.Load` reads `data/clients.json`. Then, for each client, it builds a separate
-  `ClientPartition` from `data/clients/<id>/` (`runbooks/*.md`, `tickets.csv`, `embeddings.jsonl`), with its own
+  `ClientPartition` from `data/clients/<id>/` (`runbooks/*.md`, `tickets.csv`, and in hybrid mode one model's vectors), with its own
   indexes. No index is shared between clients.
 - **Search modes:** `ISearchIndex<T>` is either `Bm25Index` (keyword) or `HybridIndex` (BM25 + vectors fused with
-  `ReciprocalRankFusion`; `EmbeddingsOnly` turns the BM25 half off for comparisons). Hybrid mode requires every
-  client's `embeddings.jsonl` to match the model and the current content; otherwise `EmbeddingCache` fails at load.
+  `ReciprocalRankFusion`; `EmbeddingsOnly` turns the BM25 half off for comparisons). Hybrid mode is loaded with a
+  `MeasuredModel` (its slug names the files) and requires every client's vectors to match the model and the current
+  content; otherwise `EmbeddingCache` fails at load.
 - **Indexed text:** in `ClientPartition.Create`, titles, tags and headings are repeated on purpose to weight them more
   heavily. Changing that text, `Tokenizer` or `Bm25Index` changes keyword rankings (see the rules below).
 - **Data folder:** `DataFolder.Resolve` uses the `DataPath` setting, or else walks up from the current or base
@@ -63,21 +65,19 @@ secrets.
 
 ## Tests
 
-- Hybrid tests run offline. `CachedQueryEmbedder` returns stored vectors from `golden-questions*.embeddings.jsonl`,
+- Hybrid tests run offline. `CachedQueryEmbedder` returns stored vectors in `embeddings/<slug>/`,
   and any query without a stored vector throws. A new golden question used in hybrid mode needs a vector.
 - `GoldenQuestionTests` checks minimum hit@3 thresholds (0.85 and 0.75) and also pins **exact** hit counts per
   method. Those counts are the msp-runbook-mcp baseline. If one changes, the change is to the ranking, not something
   to quietly update.
-- `CommittedEmbeddingsTests` checks that every committed embeddings file shares one model digest.
+- `CommittedEmbeddingsTests` checks every model in its `Committed` list: vectors match the data and questions, and
+  share one digest per model. A new model's files and its entry in `Committed` go in the same commit.
 - The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`). The golden-question
   JSON files are linked into the API test project's output.
 
 ## Leftovers from msp-runbook-mcp
 
 These are carried over and not yet adapted; fix them when you touch the code nearby:
-- The loader still reads `data/clients/<id>/embeddings.jsonl` (nomic), not the per-model layout `embed` writes, and
-  its "out of date" message still says to rebuild in the msp-runbook-mcp repo. Both change when the loader learns
-  the per-model layout (task 6a of the milestone 1 plan).
 - `/api/health` always reports `SearchMode: "keyword"`.
 
 ## Rules

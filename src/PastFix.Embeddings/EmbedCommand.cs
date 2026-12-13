@@ -22,7 +22,7 @@ public static class EmbedCommand
     {
         var root = Path.GetFullPath(dataRoot);
         var documentHeader = EmbeddingCacheHeader.ForDocuments(model.Model, model.VersionLabel);
-        var targets = DataFiles.Read(root, withVectors: false)
+        var targets = DataFiles.Read(root, vectorsOf: null)
             .Select(client => new EmbedTarget(
                 EmbeddingPaths.ForClient(Path.Combine(root, "clients", client.Info.Id), model),
                 documentHeader,

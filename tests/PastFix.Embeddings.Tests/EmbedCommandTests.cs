@@ -74,7 +74,7 @@ public sealed class EmbedCommandTests : IDisposable
         foreach (var client in new[] { "client-a", "client-b" })
         {
             var clientFolder = Path.Combine(DataRoot, "clients", client);
-            var items = ClientPartition.Create(DataFiles.Read(DataRoot, withVectors: false).Single(c => c.Info.Id == client)).EmbeddingItems;
+            var items = ClientPartition.Create(DataFiles.Read(DataRoot, vectorsOf: null).Single(c => c.Info.Id == client)).EmbeddingItems;
             EmbeddingCache.Load(EmbeddingPaths.ForClient(clientFolder, Model), EmbeddingCacheHeader.ForDocuments(Model.Model, Model.VersionLabel), items.ToList());
         }
 

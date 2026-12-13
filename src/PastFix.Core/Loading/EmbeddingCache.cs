@@ -222,9 +222,7 @@ public sealed class EmbeddingCache
 
     private static string FileSource(string path) => $"embeddings file '{path}'";
 
-    // The committed vectors are still made in msp-runbook-mcp; the embed command arrives with milestone 1's task 4.
-    private static string FileFix(string rebuildCommand) =>
-        $"To rebuild it, run this in the msp-runbook-mcp repo: {rebuildCommand}";
+    private static string FileFix(string rebuildCommand) => $"To rebuild it, run: {rebuildCommand}";
 
     private static EmbeddingCacheException Error(
         string source, string problem, IEnumerable<string> details, string fix) =>

@@ -92,7 +92,7 @@ public class LoaderTests
     [Fact]
     public void Build_from_rows_equals_load_from_files()
     {
-        var rows = DataFiles.Read(DataFolder.Resolve(null), withVectors: false);
+        var rows = DataFiles.Read(DataFolder.Resolve(null), vectorsOf: null);
 
         var built = KnowledgeBase.Build(rows);
 
@@ -104,7 +104,7 @@ public class LoaderTests
     public void Data_files_keep_file_order()
     {
         var root = DataFolder.Resolve(null);
-        var dental = Assert.Single(DataFiles.Read(root, withVectors: false), c => c.Info.Id == "dental-clinic");
+        var dental = Assert.Single(DataFiles.Read(root, vectorsOf: null), c => c.Info.Id == "dental-clinic");
 
         var files = Directory.EnumerateFiles(Path.Combine(root, "clients", "dental-clinic", "runbooks"), "*.md")
             .Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList();

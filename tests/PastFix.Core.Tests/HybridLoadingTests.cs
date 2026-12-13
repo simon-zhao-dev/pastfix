@@ -1,4 +1,6 @@
 using PastFix.Core;
+using PastFix.Core.Loading;
+using PastFix.Core.Search;
 
 namespace PastFix.Core.Tests;
 
@@ -63,8 +65,41 @@ public sealed class HybridLoadingTests : IDisposable
 
         Assert.Contains(_data.CachePath("client-b"), ex.Message);
 
-        // The command must update this data folder, not the repo's own.
-        Assert.Contains($"embed --DataPath \"{_data.Root}\"", ex.Message);
+        // The command must update this model's vectors in this data folder, not the repo's own.
+        Assert.Contains($"embed --model test-model --DataPath \"{_data.Root}\"", ex.Message);
+    }
+
+    [Fact]
+    public void Hybrid_loading_from_files_needs_the_measured_model()
+    {
+        _data.Embed("client-a", 1, 0).Embed("client-b", 1, 0);
+        var withoutSlug = new HybridSearchOptions(new FakeEmbedder(1, 0), TempDataFolder.Model);
+
+        var ex = Assert.Throws<ArgumentException>(() => KnowledgeBase.Load(_data.Root, withoutSlug));
+
+        Assert.Contains("measured model", ex.Message);
+    }
+
+    [Fact]
+    public void Vectors_of_another_model_are_not_read()
+    {
+        _data.Embed("client-a", 1, 0).Embed("client-b", 1, 0);
+        var other = TempDataFolder.Measured with { Slug = "other-model" };
+
+        var ex = Assert.Throws<EmbeddingCacheException>(
+            () => KnowledgeBase.Load(_data.Root, new HybridSearchOptions(new FakeEmbedder(1, 0), other) { ModelDigest = TempDataFolder.ModelDigest }));
+
+        Assert.Contains("other-model.jsonl", ex.Message);
+        Assert.Contains("doesn't exist", ex.Message);
+    }
+
+    [Fact]
+    public void Rebuild_hint_for_nomic_points_at_where_its_vectors_are_made()
+    {
+        Assert.Contains("msp-runbook-mcp", DataFiles.RebuildCommand(EmbeddingModels.Nomic));
+        Assert.Equal(
+            "dotnet run --project src/PastFix.Cli -- embed --model qwen-qwen3-embedding-8b",
+            DataFiles.RebuildCommand(EmbeddingModels.Qwen3Embedding8B));
     }
 
     [Fact]
