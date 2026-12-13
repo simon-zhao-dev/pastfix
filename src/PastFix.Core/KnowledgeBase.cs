@@ -72,11 +72,12 @@ public sealed partial class KnowledgeBase
         return partition;
     }
 
-    public IReadOnlyList<RunbookHit> SearchRunbooks(string? clientId, string query, int maxResults = DefaultMaxResults)
+    /// <summary>Ranked runbook sections of one client. The client guard runs before anything is embedded.</summary>
+    public async Task<IReadOnlyList<RunbookHit>> SearchRunbooksAsync(
+        string? clientId, string query, int maxResults = DefaultMaxResults, CancellationToken cancellationToken = default)
     {
         var client = GetClient(clientId);
-        return client.RunbookIndex
-            .Search(query, Clamp(maxResults))
+        return (await client.RunbookIndex.SearchAsync(query, Clamp(maxResults), cancellationToken))
             .Select(r => new RunbookHit(
                 r.Item.Runbook.Id,
                 r.Item.Runbook.Title,
@@ -125,11 +126,12 @@ public sealed partial class KnowledgeBase
         return new SectionResult(runbook.Id, runbook.Title, match.Heading, match.Text, runbook.RelativePath);
     }
 
-    public IReadOnlyList<TicketHit> FindSimilarTickets(string? clientId, string description, int maxResults = DefaultMaxResults)
+    /// <summary>Past tickets of one client that match a problem. The client guard runs before anything is embedded.</summary>
+    public async Task<IReadOnlyList<TicketHit>> FindSimilarTicketsAsync(
+        string? clientId, string description, int maxResults = DefaultMaxResults, CancellationToken cancellationToken = default)
     {
         var client = GetClient(clientId);
-        return client.TicketIndex
-            .Search(description, Clamp(maxResults))
+        return (await client.TicketIndex.SearchAsync(description, Clamp(maxResults), cancellationToken))
             .Select(r => new TicketHit(
                 r.Item.TicketId,
                 r.Item.Title,

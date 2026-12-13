@@ -32,8 +32,8 @@ public class ApiParityTests(ApiFactory factory) : IClassFixture<ApiFactory>
                 : (await _http.GetFromJsonAsync<List<RunbookHit>>(url))!.Select(h => $"{h.RunbookId}#{h.Section}").ToList();
 
             var direct = q.Kind == "ticket"
-                ? Library.FindSimilarTickets(q.Client, q.Question, 20).Select(h => h.TicketId).ToList()
-                : Library.SearchRunbooks(q.Client, q.Question, 20).Select(h => $"{h.RunbookId}#{h.Section}").ToList();
+                ? (await Library.FindSimilarTicketsAsync(q.Client, q.Question, 20)).Select(h => h.TicketId).ToList()
+                : (await Library.SearchRunbooksAsync(q.Client, q.Question, 20)).Select(h => $"{h.RunbookId}#{h.Section}").ToList();
 
             Assert.True(direct.SequenceEqual(viaApi), $"Ranking differs for [{q.Client}] {q.Question}");
         }

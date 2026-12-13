@@ -6,5 +6,9 @@ namespace PastFix.Core.Search;
 /// </summary>
 public interface IQueryEmbedder
 {
-    float[] EmbedQuery(string text);
+    /// <summary>
+    /// Throws <see cref="SearchUnavailableException"/> when the embedding service fails. The caller's own
+    /// cancellation comes through as <see cref="OperationCanceledException"/>, not as a failure.
+    /// </summary>
+    Task<float[]> EmbedQueryAsync(string text, CancellationToken cancellationToken);
 }

@@ -34,6 +34,11 @@ public sealed class Bm25Index<T> : ISearchIndex<T>
         _averageLength = _documents.Average(d => (double)d.Length);
     }
 
+    /// <summary>Keyword search needs nothing from the network, so it finishes before returning.</summary>
+    public Task<IReadOnlyList<(T Item, double Score)>> SearchAsync(
+        string query, int maxResults, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Search(query, maxResults));
+
     public IReadOnlyList<(T Item, double Score)> Search(string query, int maxResults)
     {
         var terms = Tokenizer.Tokenize(query).Distinct().ToList();
