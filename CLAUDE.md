@@ -70,6 +70,9 @@ secrets.
 - `GoldenQuestionTests` checks minimum hit@3 thresholds (0.85 and 0.75) and also pins **exact** hit counts per
   method. Those counts are the msp-runbook-mcp baseline. If one changes, the change is to the ranking, not something
   to quietly update.
+- `ModelResultsTests` pins each OpenRouter model's embeddings-only and hybrid results (measured once, Dec 13, 2026),
+  checks the hybrid gates, and checks that `OpenRouter:EmbeddingModel` in the API's appsettings is what
+  `DefaultModelRule` picks from those numbers.
 - `CommittedEmbeddingsTests` checks every model in its `Committed` list: vectors match the data and questions, and
   share one digest per model. A new model's files and its entry in `Committed` go in the same commit.
 - The API tests start the app in memory through `ApiFactory` (`WebApplicationFactory<Program>`). The golden-question

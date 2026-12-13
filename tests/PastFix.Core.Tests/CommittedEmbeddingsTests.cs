@@ -11,7 +11,7 @@ namespace PastFix.Core.Tests;
 public class CommittedEmbeddingsTests
 {
     /// <summary>Every model whose vectors are committed. A model is added here in the same commit as its files.</summary>
-    public static readonly IReadOnlyList<MeasuredModel> Committed = [EmbeddingModels.Nomic];
+    public static readonly IReadOnlyList<MeasuredModel> Committed = EmbeddingModels.Measured;
 
     private static readonly string DataRoot = DataFolder.Resolve(null);
 
