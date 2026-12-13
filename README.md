@@ -25,6 +25,38 @@ and now evolve independently.
 - [ ] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
 - [ ] **Milestone 3: live on Azure.** Public demo with rate limits and cost tracking.
 
+## Hybrid settings for milestone 1
+
+Fixed on December 13, 2026, **before either model was run**, and not to be changed after results are seen. The
+values are pinned in code (`EmbeddingModels`, `DefaultModelRule`) by `PreregistrationTests`.
+
+| Setting | openai/text-embedding-3-small | qwen/qwen3-embedding-8b |
+| --- | --- | --- |
+| Dimensions | 1536 (native), sent as `dimensions` | 4096 (native), not sent |
+| Document prefix | none | none ("No need to add instruction for retrieval documents") |
+| Query prefix | none ([OpenAI's guide](https://developers.openai.com/api/docs/guides/embeddings) recommends none) | `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:` (word for word from the [model card](https://huggingface.co/Qwen/Qwen3-Embedding-8B); `\n` is a line break) |
+| Version label in the cache header | `openai/text-embedding-3-small@2024-01-25` | `qwen/qwen3-embedding-8b@deepinfra` |
+| OpenRouter routing | `provider: { only: ["openai", "azure"], data_collection: "deny" }` | `provider: { order: ["deepinfra"], allow_fallbacks: false, data_collection: "deny" }` |
+| Price per million input tokens (OpenRouter, 2026-12-13) | $0.02 | $0.01 |
+
+The same for both models:
+- **Embedded text:** runbook `title`, `heading`, `body`; ticket `title`, `description`, `resolution`; one per line,
+  with no keyword boost, tags or category (`EmbeddingItem`). Queries are the question as typed, plus the model's
+  query prefix.
+- **Fusion:** reciprocal rank fusion with k = 60, over the full BM25 ranking (k1 = 1.2, b = 0.75, the boosted
+  keyword text) and the full embedding ranking. Ties go to the better embedding rank, then the lower ID.
+- **Evaluation:** the unchanged question files (39 original, 20 exact-term), hit@1 and hit@3. Gates are 0.85
+  (original) and 0.75 (exact terms, 18 gated). The 2 ticket-ID questions are not gated. msp-runbook-mcp's nomic
+  vectors are kept and measured alongside as a reference.
+
+**Default model rule:** the default is the model with the best hybrid hit@1 on the original 39 questions. On a tie,
+the cheaper model wins (qwen3-embedding-8b at $0.01 over text-embedding-3-small at $0.02). Nothing else breaks a
+tie.
+
+**If a model misses a hybrid gate:** its results are published as they are, keyword stays the default search mode,
+and that model's hybrid is reported without a gate. The model, embedded text and fusion settings are not changed
+after results are seen, and the keyword gates are never lowered.
+
 ## Run it
 
 Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download). Docker for the database later in milestone 1.
