@@ -8,6 +8,8 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    # The storage and API tests start a Postgres container (Testcontainers); Docker is already on ubuntu-latest.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 

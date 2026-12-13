@@ -108,6 +108,7 @@ secrets.
 - **Client isolation is the core invariant.** Every query is scoped to one client and passes the client guard
   (`KnowledgeBase.GetClient`) first. In the database, every row carries a client ID and every query filters on it.
   Extend the isolation tests whenever a new data path is added.
+  Row-level security is planned for milestone 3 (it needs a separate application role; the test superuser bypasses it).
 - **Keyword results must stay identical** to msp-runbook-mcp for all 59 golden questions when storage or the API
   changes. Hybrid results are re-measured when the embedding model changes, with settings fixed before the first run.
 - **Secrets:** the OpenRouter key lives in user-secrets locally (`OpenRouter:ApiKey`) and environment variables or
