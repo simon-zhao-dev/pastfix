@@ -23,8 +23,8 @@ public static class TestData
 
     private static KnowledgeBase LoadHybrid(bool embeddingsOnly)
     {
-        var model = EmbeddingModel.NomicEmbedText;
-        var questions = QuestionFiles.All.Select(QuestionFiles.LoadEmbeddings).ToList();
+        var model = EmbeddingModels.Nomic;
+        var questions = QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, model)).ToList();
 
         return KnowledgeBase.Load(
             DataFolder.Resolve(null),

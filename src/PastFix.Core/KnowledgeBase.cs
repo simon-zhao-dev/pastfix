@@ -25,10 +25,16 @@ public sealed partial class KnowledgeBase
 
     /// <summary>
     /// Loads all clients from a data folder. Without <paramref name="hybrid"/>, search uses keywords only. With it,
-    /// every client must have up-to-date stored vectors, or loading fails.
+    /// every client must have up-to-date stored vectors for <see cref="HybridSearchOptions.Measured"/>, or loading fails.
     /// </summary>
-    public static KnowledgeBase Load(string dataRoot, HybridSearchOptions? hybrid = null) =>
-        Build(DataFiles.Read(dataRoot, withVectors: hybrid is not null), hybrid);
+    public static KnowledgeBase Load(string dataRoot, HybridSearchOptions? hybrid = null)
+    {
+        var vectorsOf = hybrid is null
+            ? null
+            : hybrid.Measured ?? throw new ArgumentException(
+                "Hybrid search from a data folder needs the measured model, to find its vectors.", nameof(hybrid));
+        return Build(DataFiles.Read(dataRoot, vectorsOf), hybrid);
+    }
 
     /// <summary>
     /// Builds each client's indexes from data read from anywhere, such as files or a database. With
@@ -177,8 +183,6 @@ public sealed partial class KnowledgeBase
 /// <summary>One client's documents and search indexes. Nothing in here can see another client.</summary>
 public sealed class ClientPartition
 {
-    public const string EmbeddingsFileName = "embeddings.jsonl";
-
     private ClientPartition(
         ClientInfo info,
         Dictionary<string, Runbook> runbooks,

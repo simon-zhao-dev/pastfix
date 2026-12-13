@@ -22,7 +22,7 @@
   <ItemGroup>
     <None Include="golden-questions*.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- A wildcard, so that a missing file fails a test with a clear message instead of failing the build. -->
-    <None Include="golden-questions*.embeddings*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="embeddings\**\*.embeddings.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
