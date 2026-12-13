@@ -140,11 +140,33 @@ Search__Mode=hybrid dotnet run --project src/PastFix.Api   # needs the key in us
 ```
 
 **Client isolation is the core rule.** Every route is scoped to one client, and the client guard runs before any
-search, so a request can never see another client's data.
+search, so a request can never see another client's data. In the database, every key starts with the client ID, child
+rows can't point at another client's data, and every query filters on the client. Row-level security in Postgres is
+planned for milestone 3, with the Azure deployment.
+
+## Commands
+
+```bash
+dotnet run --project src/PastFix.Cli -- load                                   # data/ into Postgres
+dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run         # what would be embedded
+dotnet run --project src/PastFix.Cli -- embed --model <slug>                   # needs the OpenRouter key
+```
+
+- **`load`** creates or updates the tables, then replaces all data in one transaction with `data/` and every model's
+  stored vectors. Each vector file is checked against its client's text first, so the database never holds vectors
+  for text that has changed. `--DataPath` and `--ConnectionString` point it elsewhere.
+- **`embed`** brings one model's vectors up to date for every client and every golden question. Only text without a
+  stored vector is sent, so a changed ticket costs one call. Before sending, it re-embeds three stored texts and stops
+  if the model behind the name has changed. `--all` embeds everything again.
+- **Vectors are stored per model:** `data/clients/<id>/embeddings/<slug>.jsonl` and
+  `tests/PastFix.Core.Tests/embeddings/<slug>/`. The slugs are `openai-text-embedding-3-small`,
+  `qwen-qwen3-embedding-8b`, and `nomic-embed-text-v1.5`, msp-runbook-mcp's vectors, kept as a reference (they can't
+  serve queries here). CI checks every committed vector against the data without calling any model.
 
 ## Secrets
 
-The OpenRouter key is needed from milestone 1's embedding step onwards. Never commit it:
+The OpenRouter key is needed only for `embed` and for hybrid search. Keyword mode, `load` and every test run
+without it. Never commit it:
 
 ```bash
 dotnet user-secrets --project src/PastFix.Api set "OpenRouter:ApiKey" "<your key>"
