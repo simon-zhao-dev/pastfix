@@ -24,6 +24,17 @@ public static class PostgresDatabase
     /// <summary>A new, empty database with the schema applied.</summary>
     public static async Task<NpgsqlDataSource> CreateAsync()
     {
+        var dataSource = Database.CreateDataSource(await CreateConnectionStringAsync(migrate: false));
+        await SchemaMigrator.MigrateAsync(dataSource);
+        return dataSource;
+    }
+
+    /// <summary>
+    /// The connection string of a new database, for code that opens its own connections, such as the API. Without
+    /// <paramref name="migrate"/>, the database has no tables at all.
+    /// </summary>
+    public static async Task<string> CreateConnectionStringAsync(bool migrate = true)
+    {
         var container = await Container.Value;
         var name = $"test_{Guid.NewGuid():N}";
         await using (var admin = new NpgsqlConnection(container.GetConnectionString()))
@@ -33,9 +44,13 @@ public static class PostgresDatabase
             await create.ExecuteNonQueryAsync();
         }
 
-        var dataSource = Database.CreateDataSource(
-            new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = name }.ConnectionString);
-        await SchemaMigrator.MigrateAsync(dataSource);
-        return dataSource;
+        var connectionString = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = name }.ConnectionString;
+        if (migrate)
+        {
+            await using var dataSource = Database.CreateDataSource(connectionString);
+            await SchemaMigrator.MigrateAsync(dataSource);
+        }
+
+        return connectionString;
     }
 }

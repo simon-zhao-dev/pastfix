@@ -57,6 +57,19 @@ public class EndpointTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Client_ids_are_matched_without_regard_to_case_from_the_database()
+    {
+        var tickets = await _http.GetFromJsonAsync<List<TicketHit>>("/api/clients/Dental-Clinic/tickets/search?q=outlook");
+        var ticket = await _http.GetFromJsonAsync<Ticket>("/api/clients/DENTAL-CLINIC/tickets/dc-1042");
+
+        Assert.NotNull(tickets);
+        Assert.NotEmpty(tickets);
+        Assert.All(tickets, t => Assert.StartsWith("DC-", t.TicketId));
+        Assert.NotNull(ticket);
+        Assert.Equal(("DC-1042", "dental-clinic"), (ticket.TicketId, ticket.ClientId));
+    }
+
+    [Fact]
     public async Task Unknown_client_is_a_bad_request()
     {
         var response = await _http.GetAsync("/api/clients/not-a-client/tickets/search?q=outlook");
