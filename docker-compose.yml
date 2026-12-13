@@ -1,0 +1,16 @@
+# Local PostgreSQL with pgvector, for milestone 1's storage work.
+# Start:  docker compose up -d     Stop: docker compose down
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: pastfix
+      POSTGRES_PASSWORD: pastfix-local-only
+      POSTGRES_DB: pastfix
+    ports:
+      - "5432:5432"
+    volumes:
+      - pastfix-db:/var/lib/postgresql/data
+
+volumes:
+  pastfix-db:

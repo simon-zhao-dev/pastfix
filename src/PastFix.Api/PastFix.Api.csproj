@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>PastFix.Api</RootNamespace>
+    <!-- Local secrets (the OpenRouter key) live in user-secrets, never in the repo. -->
+    <UserSecretsId>pastfix-api-7c1d2e4a</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PastFix.Core\PastFix.Core.csproj" />
+  </ItemGroup>
+
+</Project>

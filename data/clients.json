@@ -1,0 +1,27 @@
+[
+  {
+    "id": "accounting-firm",
+    "name": "Ledgerline Accounting",
+    "description": "Accounting and tax firm, 8 staff, busy February to April. Tax software on a hosted remote desktop server, client document portal."
+  },
+  {
+    "id": "construction-company",
+    "name": "Northgate Builders",
+    "description": "General contractor, 35 staff, head office plus job site trailers with cellular internet. Field staff on tablets."
+  },
+  {
+    "id": "dental-clinic",
+    "name": "Bright Smile Dental",
+    "description": "Two-dentist practice, 9 staff, one office. Microsoft 365, imaging software on a local server."
+  },
+  {
+    "id": "law-office",
+    "name": "Harper & Lane Law",
+    "description": "Law firm, 14 staff, main office plus remote attorneys. Microsoft 365, document management system, strict access control."
+  },
+  {
+    "id": "vet-clinic",
+    "name": "Riverside Veterinary",
+    "description": "Veterinary clinic, 12 staff. Cloud practice management software, digital X-ray with a local imaging server."
+  }
+]

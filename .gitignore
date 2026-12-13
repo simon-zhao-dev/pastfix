@@ -1,0 +1,25 @@
+# .NET
+bin/
+obj/
+publish/
+TestResults/
+*.user
+*.suo
+.vs/
+.idea/
+appsettings.Development.json
+
+# Secrets
+.env
+*.env
+
+# Angular (milestone 2)
+node_modules/
+dist/
+.angular/
+
+# OS
+.DS_Store
+
+# Private planning notes
+docs/

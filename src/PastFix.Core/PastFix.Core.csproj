@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PastFix.Core</RootNamespace>
+  </PropertyGroup>
+
+  <!-- No external packages: parsing and search are written by hand so the core stays easy to read. -->
+
+</Project>
