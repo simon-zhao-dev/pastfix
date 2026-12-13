@@ -3,6 +3,17 @@ namespace PastFix.Core;
 /// <summary>One MSP client, as listed in data/clients.json.</summary>
 public sealed record ClientInfo(string Id, string Name, string? Description);
 
+/// <summary>
+/// Everything stored for one client, in its original order: runbooks by file name, sections and tickets as written.
+/// BM25 orders equal scores by that order, so wherever the data is read from must keep it.
+/// <paramref name="Vectors"/> is only needed for hybrid search; it is checked when the knowledge base is built.
+/// </summary>
+public sealed record ClientData(
+    ClientInfo Info,
+    IReadOnlyList<Runbook> Runbooks,
+    IReadOnlyList<Ticket> Tickets,
+    Loading.EmbeddingCache? Vectors);
+
 /// <summary>A "## " section of a runbook.</summary>
 public sealed record RunbookSection(string Heading, string Slug, string Text);
 

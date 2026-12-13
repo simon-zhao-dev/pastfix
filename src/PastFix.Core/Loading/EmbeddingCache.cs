@@ -39,13 +39,24 @@ public sealed class EmbeddingCache
 
     private readonly Dictionary<string, (string Id, float[] Vector)> _entries;
 
-    private EmbeddingCache(EmbeddingCacheHeader header, Dictionary<string, (string Id, float[] Vector)> entries)
+    // Where the vectors came from and how to fix them, for error messages.
+    private readonly string _source;
+    private readonly string _fix;
+
+    private EmbeddingCache(
+        EmbeddingCacheHeader header, Dictionary<string, (string Id, float[] Vector)> entries, string source, string fix)
     {
         Header = header;
         _entries = entries;
+        _source = source;
+        _fix = fix;
     }
 
     public EmbeddingCacheHeader Header { get; }
+
+    /// <summary>Every stored vector with the hash of the text it was made from, so it can be stored elsewhere.</summary>
+    public IEnumerable<(string Id, string Hash, float[] Vector)> Entries =>
+        _entries.Select(e => (e.Value.Id, e.Key, e.Value.Vector));
 
     /// <summary>
     /// Reads the file and checks that it holds exactly the vectors for <paramref name="items"/>, made the
@@ -59,13 +70,52 @@ public sealed class EmbeddingCache
         string rebuildCommand = RebuildCommand)
     {
         var cache = Read(path, rebuildCommand);
-        var problems = cache.CompareHeader(expected).ToList();
-        if (problems.Count == 0)
+        cache.Validate(expected, items);
+        return cache;
+    }
+
+    /// <summary>
+    /// Vectors stored somewhere other than a file, such as a database. <paramref name="source"/> says where, and
+    /// <paramref name="fixCommand"/> what to run when they don't match the data. Check them with <see cref="Validate"/>.
+    /// </summary>
+    public static EmbeddingCache FromEntries(
+        EmbeddingCacheHeader header,
+        IEnumerable<(string Id, string Hash, float[] Vector)> entries,
+        string source,
+        string fixCommand)
+    {
+        var fix = $"To fix it, run: {fixCommand}";
+        var byHash = new Dictionary<string, (string Id, float[] Vector)>(StringComparer.Ordinal);
+        foreach (var (id, hash, vector) in entries)
         {
-            problems.AddRange(cache.CompareItems(items));
+            if (vector.Length != header.Dimensions)
+            {
+                throw Error(source, "is damaged", [$"'{id}' has {vector.Length} dimensions instead of {header.Dimensions}."], fix);
+            }
+
+            byHash[hash] = (id, vector);
         }
 
-        return problems.Count == 0 ? cache : throw Error(path, "is out of date", problems, rebuildCommand);
+        return new EmbeddingCache(header, byHash, source, fix);
+    }
+
+    /// <summary>
+    /// Checks that this cache holds exactly the vectors for <paramref name="items"/>, made the
+    /// <paramref name="expected"/> way. A null digest in <paramref name="expected"/> means there is no live model
+    /// to compare with, as in CI, and skips that one check.
+    /// </summary>
+    public void Validate(EmbeddingCacheHeader expected, IReadOnlyCollection<EmbeddingItem> items)
+    {
+        var problems = CompareHeader(expected).ToList();
+        if (problems.Count == 0)
+        {
+            problems.AddRange(CompareItems(items));
+        }
+
+        if (problems.Count > 0)
+        {
+            throw Error(_source, "is out of date", problems, _fix);
+        }
     }
 
     /// <summary>Reads the file without comparing it with the data. Searching needs <see cref="Load"/> instead.</summary>
@@ -73,7 +123,7 @@ public sealed class EmbeddingCache
     {
         if (!File.Exists(path))
         {
-            throw Error(path, "doesn't exist", [], rebuildCommand);
+            throw Error(FileSource(path), "doesn't exist", [], FileFix(rebuildCommand));
         }
 
         var lines = File.ReadAllLines(path);
@@ -90,7 +140,7 @@ public sealed class EmbeddingCache
             entries[entry.Hash] = (entry.Id, ToFloats(entry.Vector));
         }
 
-        return new EmbeddingCache(header, entries);
+        return new EmbeddingCache(header, entries, FileSource(path), FileFix(rebuildCommand));
     }
 
     /// <summary>Writes one line per distinct text, in the order given, so a changed item is a one-line diff.</summary>
@@ -98,7 +148,7 @@ public sealed class EmbeddingCache
         string path, EmbeddingCacheHeader header, IEnumerable<(EmbeddingItem Item, float[] Vector)> vectors)
     {
         var lines = vectors
-            .Select(v => new Entry(v.Item.Id, Hash(v.Item), ToBytes(v.Vector)))
+            .Select(v => new Entry(v.Item.Id, HashOf(v.Item), ToBytes(v.Vector)))
             .DistinctBy(entry => entry.Hash)
             .Select(entry => JsonSerializer.Serialize(entry, Json))
             .Prepend(JsonSerializer.Serialize(header, Json));
@@ -108,7 +158,7 @@ public sealed class EmbeddingCache
 
     /// <summary>The vector made from this item's text, or null if there isn't one.</summary>
     public float[]? FindVector(EmbeddingItem item) =>
-        _entries.TryGetValue(Hash(item), out var entry) ? entry.Vector : null;
+        _entries.TryGetValue(HashOf(item), out var entry) ? entry.Vector : null;
 
     /// <summary>The vector made from this item's text. After <see cref="Load"/>, every item has one.</summary>
     public float[] VectorFor(EmbeddingItem item) =>
@@ -138,7 +188,7 @@ public sealed class EmbeddingCache
         }
 
         // A changed item leaves its old vector behind. It's already listed above, so don't list it twice.
-        var used = items.Select(Hash).ToHashSet(StringComparer.Ordinal);
+        var used = items.Select(HashOf).ToHashSet(StringComparer.Ordinal);
         var unused = _entries.Where(e => !used.Contains(e.Key)).Select(e => e.Value.Id).Except(missing).ToList();
         if (unused.Count > 0)
         {
@@ -150,7 +200,8 @@ public sealed class EmbeddingCache
         string.Join(", ", ids.Take(MaxIdsInMessage))
         + (ids.Count > MaxIdsInMessage ? $" and {ids.Count - MaxIdsInMessage} more" : "");
 
-    private static string Hash(EmbeddingItem item) =>
+    /// <summary>The key a vector is stored under: a SHA-256 of the exact text it was made from.</summary>
+    public static string HashOf(EmbeddingItem item) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(item.Text)));
 
     private static TLine ReadLine<TLine>(string path, string[] lines, int index, string rebuildCommand)
@@ -167,13 +218,17 @@ public sealed class EmbeddingCache
     }
 
     private static EmbeddingCacheException Damaged(string path, int index, string rebuildCommand) =>
-        Error(path, $"is damaged at line {index + 1}", [], rebuildCommand);
+        Error(FileSource(path), $"is damaged at line {index + 1}", [], FileFix(rebuildCommand));
+
+    private static string FileSource(string path) => $"embeddings file '{path}'";
+
+    // The committed vectors are still made in msp-runbook-mcp; the embed command arrives with milestone 1's task 4.
+    private static string FileFix(string rebuildCommand) =>
+        $"To rebuild it, run this in the msp-runbook-mcp repo: {rebuildCommand}";
 
     private static EmbeddingCacheException Error(
-        string path, string problem, IEnumerable<string> details, string rebuildCommand) =>
-        new(string.Join(
-            '\n',
-            [$"The embeddings file '{path}' {problem}.", .. details.Select(d => $"  {d}"), $"To rebuild it, run this in the msp-runbook-mcp repo: {rebuildCommand}"]));
+        string source, string problem, IEnumerable<string> details, string fix) =>
+        new(string.Join('\n', [$"The {source} {problem}.", .. details.Select(d => $"  {d}"), fix]));
 
     private static byte[] ToBytes(float[] vector)
     {
