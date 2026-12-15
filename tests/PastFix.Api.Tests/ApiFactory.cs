@@ -129,5 +129,5 @@ public class HybridApiFactory : ApiFactory
     };
 
     protected override IQueryEmbedder? QueryEmbedder =>
-        new CachedQueryEmbedder(QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, HybridModel)).ToList());
+        new StoredQueryEmbedder(QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, HybridModel)).ToList());
 }

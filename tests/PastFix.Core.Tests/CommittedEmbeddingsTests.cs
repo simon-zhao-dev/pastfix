@@ -31,7 +31,16 @@ public class CommittedEmbeddingsTests
         return data;
     }
 
+    /// <summary>The models whose vectors cover the answer evaluation's unanswerable questions: the OpenRouter ones, not nomic.</summary>
+    public static readonly IReadOnlyList<MeasuredModel> CoveringUnanswerable = EmbeddingModels.OpenRouterCandidates;
+
+    public static TheoryData<string> UnanswerableSlugs() => new(CoveringUnanswerable.Select(m => m.Slug));
+
     private static MeasuredModel BySlug(string slug) => Committed.Single(m => m.Slug == slug);
+
+    /// <summary>Every question file with vectors for this model.</summary>
+    private static IEnumerable<string> QuestionSetsOf(MeasuredModel model) =>
+        CoveringUnanswerable.Contains(model) ? QuestionFiles.All.Append(QuestionFiles.Unanswerable) : QuestionFiles.All;
 
     [Theory]
     [MemberData(nameof(CommittedSlugs))]
@@ -48,6 +57,14 @@ public class CommittedEmbeddingsTests
         QuestionFiles.LoadEmbeddings(Path.Combine(QuestionFiles.Folder, questionsFile), BySlug(slug));
     }
 
+    [Theory]
+    [MemberData(nameof(UnanswerableSlugs))]
+    public void Committed_unanswerable_question_embeddings_match_the_questions(string slug)
+    {
+        // The answer evaluation asks these in hybrid mode with stored vectors; the embed command makes them.
+        QuestionFiles.LoadEmbeddings(QuestionFiles.Unanswerable, BySlug(slug));
+    }
+
     [Fact]
     public void The_original_question_set_is_present()
     {
@@ -62,11 +79,11 @@ public class CommittedEmbeddingsTests
         var model = BySlug(slug);
         var digests = TestData.KnowledgeBase.Clients
             .Select(c => EmbeddingPaths.ForClient(Path.Combine(DataRoot, "clients", c.Id), model))
-            .Concat(QuestionFiles.All.Select(path => QuestionFiles.EmbeddingsPathFor(path, model)))
+            .Concat(QuestionSetsOf(model).Select(path => QuestionFiles.EmbeddingsPathFor(path, model)))
             .Select(path => EmbeddingCache.Read(path).Header.Digest)
             .ToList();
 
-        Assert.Equal(TestData.KnowledgeBase.Clients.Count + QuestionFiles.All.Count, digests.Count);
+        Assert.Equal(TestData.KnowledgeBase.Clients.Count + QuestionSetsOf(model).Count(), digests.Count);
         Assert.False(string.IsNullOrEmpty(Assert.Single(digests.Distinct())));
     }
 
@@ -91,5 +108,11 @@ public class CommittedEmbeddingsTests
             .Distinct();
 
         Assert.All(slugs, slug => Assert.Contains(slug, Committed.Select(m => m.Slug)));
+
+        var unanswerableFolder = Path.Combine(Path.GetDirectoryName(QuestionFiles.Unanswerable)!, EmbeddingPaths.FolderName);
+        var unanswerableSlugs = Directory.Exists(unanswerableFolder)
+            ? Directory.GetDirectories(unanswerableFolder).Select(Path.GetFileName)
+            : [];
+        Assert.All(unanswerableSlugs, slug => Assert.Contains(slug, CoveringUnanswerable.Select(m => m.Slug)));
     }
 }

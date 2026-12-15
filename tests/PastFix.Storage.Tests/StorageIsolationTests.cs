@@ -120,7 +120,7 @@ public class StorageIsolationTests(LoadedDatabase demo) : IClassFixture<LoadedDa
         var questions = QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, model)).ToList();
         var kb = KnowledgeBase.Build(
             await KnowledgeStore.ReadAsync(demo.DataSource, model.Model),
-            new HybridSearchOptions(new CachedQueryEmbedder(questions), model.Model));
+            new HybridSearchOptions(new StoredQueryEmbedder(questions), model.Model));
         var client = kb.GetClient(clientId);
 
         // Every question set, including questions meant for other clients.

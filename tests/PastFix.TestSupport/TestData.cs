@@ -36,6 +36,6 @@ public static class TestData
         // Same settings for every model, fixed before any OpenRouter run: RRF k = 60, no other tuning.
         return KnowledgeBase.Load(
             DataFolder.Resolve(null),
-            new HybridSearchOptions(new CachedQueryEmbedder(questions), model) { EmbeddingsOnly = embeddingsOnly });
+            new HybridSearchOptions(new StoredQueryEmbedder(questions), model) { EmbeddingsOnly = embeddingsOnly });
     }
 }

@@ -1,11 +1,12 @@
-using PastFix.Core;
 using PastFix.Core.Loading;
-using PastFix.Core.Search;
 
-namespace PastFix.TestSupport;
+namespace PastFix.Core.Search;
 
-/// <summary>Looks up the stored vector of a test question instead of running a model. Any other query is an error.</summary>
-public sealed class CachedQueryEmbedder(IReadOnlyList<EmbeddingCache> questionSets) : IQueryEmbedder
+/// <summary>
+/// Looks up the stored vector of a known question instead of running a model, so tests and the answer evaluation can
+/// search in hybrid mode without a key or a network. Any other query is an error, never a silent keyword fallback.
+/// </summary>
+public sealed class StoredQueryEmbedder(IReadOnlyList<EmbeddingCache> questionSets) : IQueryEmbedder
 {
     public Task<float[]> EmbedQueryAsync(string text, CancellationToken cancellationToken)
     {

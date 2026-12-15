@@ -16,6 +16,13 @@ public static class QuestionFiles
     public static string Folder =>
         Path.Combine(Path.GetDirectoryName(DataFolder.Resolve(null))!, "tests", "PastFix.Core.Tests");
 
+    /// <summary>
+    /// The answer evaluation's unanswerable questions. Deliberately not a golden-questions*.json set, so the search
+    /// tests and the nomic reference set leave it alone; it has vectors for the OpenRouter models only.
+    /// </summary>
+    public static string Unanswerable =>
+        Path.Combine(Path.GetDirectoryName(DataFolder.Resolve(null))!, "tests", "PastFix.Assistant.Tests", "questions", "unanswerable-questions.json");
+
     public static IReadOnlyList<string> All =>
         Directory.GetFiles(Folder, "golden-questions*.json").Order(StringComparer.Ordinal).ToList();
 

@@ -5,7 +5,7 @@ namespace PastFix.TestSupport;
 
 /// <summary>
 /// Synchronous search for the existing core tests. Their embedders (<see cref="FakeEmbedder"/>,
-/// <see cref="CachedQueryEmbedder"/>) return completed tasks, so waiting here never blocks, and errors come out
+/// <see cref="StoredQueryEmbedder"/>) return completed tasks, so waiting here never blocks, and errors come out
 /// unwrapped, as <c>GetResult</c> rethrows the original exception. Production code and new tests await instead.
 /// </summary>
 public static class SyncSearch
