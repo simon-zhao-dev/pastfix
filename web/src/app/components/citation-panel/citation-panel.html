@@ -1,0 +1,37 @@
+<aside role="dialog" aria-modal="false" [attr.aria-labelledby]="headingId">
+  <div class="top">
+    <h2 [id]="headingId" #heading tabindex="-1">
+      {{ source().kind === 'ticket' ? (source().ticketId ?? source().id) + ': ' + source().title : source().title }}
+    </h2>
+    <button type="button" (click)="closed.emit(true)">Close</button>
+  </div>
+
+  @if (errorMessage(); as message) {
+    <p class="error" role="alert">{{ message }}</p>
+  } @else if (loading()) {
+    <p class="status">Loading the source...</p>
+  } @else if (source().kind === 'ticket') {
+    @if (ticket.hasValue(); as _) {
+      @let t = ticket.value();
+      <dl>
+        <dt>Opened</dt>
+        <dd>{{ t.opened }}</dd>
+        <dt>Category</dt>
+        <dd>{{ t.category }}</dd>
+        <dt>Problem</dt>
+        <dd class="body">{{ t.description }}</dd>
+        <dt>Resolution</dt>
+        <dd class="body">{{ t.resolution }}</dd>
+      </dl>
+    }
+  } @else {
+    @if (section.hasValue(); as _) {
+      @let s = section.value();
+      <p class="runbook">Runbook: {{ s.title }}</p>
+      @if (s.section) {
+        <h3>{{ s.section }}</h3>
+      }
+      <p class="body">{{ s.text }}</p>
+    }
+  }
+</aside>

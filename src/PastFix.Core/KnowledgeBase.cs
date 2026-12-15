@@ -252,6 +252,15 @@ public sealed class ClientPartition
 
         foreach (var runbook in runbooks.Values)
         {
+            // Citations name a section by its slug, so two sections of one runbook can't share one.
+            var duplicate = runbook.Sections.GroupBy(s => s.Slug).FirstOrDefault(g => g.Count() > 1);
+            if (duplicate is not null)
+            {
+                throw new FormatException(
+                    $"Runbook '{runbook.RelativePath}' has two sections with the slug '{duplicate.Key}'. " +
+                    "Rename one heading: citations need unique section IDs.");
+            }
+
             // Title and tags are repeated so matches there count for more than matches in body text.
             var boost = $"{runbook.Title} {runbook.Title} {string.Join(' ', runbook.Tags)} {string.Join(' ', runbook.Tags)}";
             foreach (var section in runbook.Sections)

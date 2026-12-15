@@ -1,0 +1,24 @@
+<form (submit)="$event.preventDefault(); submit()">
+  <label for="question" class="visually-hidden">Your question</label>
+  <textarea
+    id="question"
+    rows="3"
+    maxlength="1000"
+    placeholder="Ask about this client, for example: how did we fix Outlook sync last time?"
+    [disabled]="!!unavailableReason()"
+    [value]="text()"
+    (input)="text.set($any($event.target).value)"
+    (keydown)="onKeydown($event)"
+  ></textarea>
+  <div class="actions">
+    @if (streaming()) {
+      <button type="button" (click)="stop.emit()">Stop</button>
+    } @else {
+      <button type="submit" [disabled]="!canSend()">Send</button>
+    }
+  </div>
+  @if (unavailableReason(); as reason) {
+    <p class="note">{{ reason }}</p>
+  }
+  <p class="note">Each question is answered on its own</p>
+</form>

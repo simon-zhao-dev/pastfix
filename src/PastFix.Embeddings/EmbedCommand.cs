@@ -9,16 +9,18 @@ namespace PastFix.Embeddings;
 public sealed record EmbedTarget(string Path, EmbeddingCacheHeader Header, IReadOnlyList<EmbeddingItem> Items, bool IsQuestions);
 
 /// <summary>
-/// The embed command: for one model, every client's documents and every golden-question set, written in the
+/// The embed command: for one model, every client's documents and every question set, written in the
 /// per-model layout of <see cref="EmbeddingPaths"/>. Only texts without a stored vector are sent.
 /// </summary>
 public static class EmbedCommand
 {
     /// <summary>
     /// Every file the model needs. Questions are included when <paramref name="questionsFolder"/> is given: every
-    /// golden-questions*.json in it.
+    /// golden-questions*.json in it. <paramref name="extraQuestionFiles"/> are other question sets with a "question"
+    /// field, such as the answer evaluation's unanswerable questions; their vectors go next to them in the same layout.
     /// </summary>
-    public static IReadOnlyList<EmbedTarget> Targets(MeasuredModel model, string dataRoot, string? questionsFolder)
+    public static IReadOnlyList<EmbedTarget> Targets(
+        MeasuredModel model, string dataRoot, string? questionsFolder, IReadOnlyList<string>? extraQuestionFiles = null)
     {
         var root = Path.GetFullPath(dataRoot);
         var documentHeader = EmbeddingCacheHeader.ForDocuments(model.Model, model.VersionLabel);
@@ -30,17 +32,16 @@ public static class EmbedCommand
                 IsQuestions: false))
             .ToList();
 
-        if (questionsFolder is not null)
-        {
-            var queryHeader = EmbeddingCacheHeader.ForQueries(model.Model, model.VersionLabel);
-            targets.AddRange(Directory.GetFiles(questionsFolder, "golden-questions*.json")
-                .Order(StringComparer.Ordinal)
-                .Select(file => new EmbedTarget(
-                    EmbeddingPaths.ForQuestions(file, model),
-                    queryHeader,
-                    QuestionTexts(file).Select(EmbeddingItem.ForQuery).ToList(),
-                    IsQuestions: true)));
-        }
+        IEnumerable<string> goldenFiles = questionsFolder is null
+            ? []
+            : Directory.GetFiles(questionsFolder, "golden-questions*.json").Order(StringComparer.Ordinal);
+        var questionFiles = goldenFiles.Concat(extraQuestionFiles ?? []);
+        var queryHeader = EmbeddingCacheHeader.ForQueries(model.Model, model.VersionLabel);
+        targets.AddRange(questionFiles.Select(file => new EmbedTarget(
+            EmbeddingPaths.ForQuestions(file, model),
+            queryHeader,
+            QuestionTexts(file).Select(EmbeddingItem.ForQuery).ToList(),
+            IsQuestions: true)));
 
         return targets;
     }

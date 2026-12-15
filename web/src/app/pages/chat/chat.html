@@ -1,0 +1,22 @@
+<p><a routerLink="/">All clients</a></p>
+<h1>{{ name() }}</h1>
+<app-search-mode-toggle />
+
+@for (turn of chat.turns(); track turn.id) {
+  <app-answer-view [turn]="turn" [clientName]="name()" (cite)="open($event)" />
+}
+
+<div class="visually-hidden" aria-live="polite" role="status">{{ announcement() }}</div>
+
+@if (chat.openSource(); as source) {
+  @if (chat.clientId(); as panelClient) {
+    <app-citation-panel [clientId]="panelClient" [source]="source" (closed)="close($event)" />
+  }
+}
+
+<app-composer
+  [unavailableReason]="unavailable()"
+  [streaming]="chat.isStreaming()"
+  (send)="chat.ask($event)"
+  (stop)="chat.stop()"
+/>

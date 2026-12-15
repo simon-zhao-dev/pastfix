@@ -1,0 +1,17 @@
+.turn { margin: 1.5rem 0; }
+.question { font-weight: 600; margin: 0 0 0.5rem; }
+.text { white-space: pre-wrap; margin: 0.25rem 0; }
+.status, .searched { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0; }
+.error { color: var(--danger); }
+.refusal { border-left: 4px solid var(--border); padding-left: 0.75rem; }
+.cite {
+  font: inherit;
+  font-size: 0.85em;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 0.75rem;
+  padding: 0 0.5rem;
+  margin: 0 0.15rem;
+  cursor: pointer;
+}

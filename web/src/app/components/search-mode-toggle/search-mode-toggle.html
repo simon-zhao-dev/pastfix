@@ -1,0 +1,16 @@
+<fieldset>
+  <legend>Search mode</legend>
+  @for (mode of modes; track mode.value) {
+    <label>
+      <input
+        type="radio"
+        name="search-mode"
+        [value]="mode.value"
+        [checked]="session.searchMode() === mode.value"
+        [disabled]="!session.availableModes().includes(mode.value)"
+        (change)="select(mode.value)"
+      />
+      {{ mode.label }}
+    </label>
+  }
+</fieldset>

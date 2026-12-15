@@ -1,0 +1,5 @@
+form { margin-top: 1rem; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.25rem; }
+.actions { margin-top: 0.5rem; }
+button { font: inherit; padding: 0.4rem 1rem; }
+.note { color: var(--muted); font-size: 0.9rem; margin: 0.5rem 0 0; }

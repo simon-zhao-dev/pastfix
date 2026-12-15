@@ -12,24 +12,33 @@ public static class Endpoints
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/health", (KnowledgeBase kb, SearchStatus status) =>
-            Results.Ok(new HealthResponse("ok", kb.Clients.Count, status.Mode.ToString().ToLowerInvariant(), status.EmbeddingModel)));
+        api.MapGet("/health", (SearchModes modes, SearchStatus status, AnswerAvailability answers) =>
+            Results.Ok(new HealthResponse("ok", modes.For(null).Clients.Count, Name(status.Mode), status.EmbeddingModel,
+                modes.Available.Select(Name).ToList(), answers.Enabled)))
+            .Produces<HealthResponse>();
 
-        api.MapGet("/clients", (KnowledgeBase kb) => Results.Ok(kb.Clients));
+        api.MapGet("/clients", (SearchModes modes) => Results.Ok(modes.For(null).Clients))
+            .Produces<IReadOnlyList<ClientInfo>>();
 
         var client = api.MapGroup("/clients/{clientId}");
 
-        client.MapGet("/runbooks/search", async (KnowledgeBase kb, string clientId, string? q, int? max, CancellationToken ct) =>
-            BadQuery(q) ?? Results.Ok(await kb.SearchRunbooksAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)));
+        client.MapGet("/runbooks/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
+            BadQuery(q) ?? BadMode(mode, out var requested)
+            ?? Results.Ok(await modes.For(requested).SearchRunbooksAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
+            .Produces<IReadOnlyList<RunbookHit>>().ProducesProblem(400).ProducesProblem(503);
 
-        client.MapGet("/runbooks/{runbookId}", (KnowledgeBase kb, string clientId, string runbookId, string? section) =>
-            Results.Ok(kb.GetRunbookSection(clientId, runbookId, section)));
+        client.MapGet("/runbooks/{runbookId}", (SearchModes modes, string clientId, string runbookId, string? section) =>
+            Results.Ok(modes.For(null).GetRunbookSection(clientId, runbookId, section)))
+            .Produces<SectionResult>().ProducesProblem(400).ProducesProblem(404);
 
-        client.MapGet("/tickets/search", async (KnowledgeBase kb, string clientId, string? q, int? max, CancellationToken ct) =>
-            BadQuery(q) ?? Results.Ok(await kb.FindSimilarTicketsAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)));
+        client.MapGet("/tickets/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
+            BadQuery(q) ?? BadMode(mode, out var requested)
+            ?? Results.Ok(await modes.For(requested).FindSimilarTicketsAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
+            .Produces<IReadOnlyList<TicketHit>>().ProducesProblem(400).ProducesProblem(503);
 
-        client.MapGet("/tickets/{ticketId}", (KnowledgeBase kb, string clientId, string ticketId) =>
-            Results.Ok(kb.GetTicket(clientId, ticketId)));
+        client.MapGet("/tickets/{ticketId}", (SearchModes modes, string clientId, string ticketId) =>
+            Results.Ok(modes.For(null).GetTicket(clientId, ticketId)))
+            .Produces<Ticket>().ProducesProblem(400).ProducesProblem(404);
 
         return app;
     }
@@ -43,9 +52,21 @@ public static class Endpoints
         : q.Length > MaxQueryLength ? Problem($"The query parameter 'q' can be at most {MaxQueryLength} characters.")
         : null;
 
+    private static string Name(SearchMode mode) => mode.ToString().ToLowerInvariant();
+
+    // Null when the mode is absent or one of the two names; absent means the server's default.
+    private static IResult? BadMode(string? mode, out SearchMode? requested) =>
+        SearchModes.TryParseRequested(mode, out requested)
+            ? null
+            : Problem($"The query parameter 'mode' is '{mode}'. Use 'keyword' or 'hybrid'.");
+
     private static IResult Problem(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest);
 }
 
-/// <summary>EmbeddingModel is null in keyword mode.</summary>
-public sealed record HealthResponse(string Status, int Clients, string SearchMode, string? EmbeddingModel);
+/// <summary>
+/// SearchMode is the default mode; SearchModes lists every mode a request can choose. EmbeddingModel is null in
+/// keyword mode. Answers is false when the server has no chat model or no OpenRouter key.
+/// </summary>
+public sealed record HealthResponse(
+    string Status, int Clients, string SearchMode, string? EmbeddingModel, IReadOnlyList<string> SearchModes, bool Answers);

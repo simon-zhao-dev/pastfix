@@ -1,0 +1,61 @@
+<article class="turn">
+  <p class="question">{{ turn().question }}</p>
+
+  @switch (turn().status) {
+    @case ('refused') {
+      <div class="refusal">
+        <p><strong>The sources for {{ clientName() }} don't answer this.</strong></p>
+        @if (refusalSegments().length > 0) {
+          <p class="text">
+            @for (segment of refusalSegments(); track $index) {
+              @if (segment.kind === 'citation') {
+                <button type="button" class="cite" [attr.aria-label]="ariaLabel(segment.source)" (click)="choose($event, segment.source)">
+                  {{ label(segment.source) }}
+                </button>
+              } @else {
+                <span>{{ segment.text }}</span>
+              }
+            }
+          </p>
+        }
+        <p class="searched">Sources searched:</p>
+        <app-source-list [sources]="turn().sources" (open)="cite.emit($event)" />
+      </div>
+    }
+    @default {
+      <p class="text">
+        @for (segment of segments(); track $index) {
+          @if (segment.kind === 'citation') {
+            <button type="button" class="cite" [attr.aria-label]="ariaLabel(segment.source)" (click)="choose($event, segment.source)">
+              {{ label(segment.source) }}
+            </button>
+          } @else {
+            <span>{{ segment.text }}</span>
+          }
+        }
+      </p>
+      @if (turn().status === 'streaming' && !turn().text) {
+        <p class="status">Searching the sources...</p>
+      }
+      @if (turn().status === 'cancelled') {
+        <p class="status">Stopped.</p>
+      }
+      @if (turn().status === 'error') {
+        <p class="error" role="alert">{{ turn().errorMessage }}</p>
+      }
+      @if (turn().truncated) {
+        <p class="status">The answer was cut off at the length limit.</p>
+      }
+      @if (turn().dropped > 0) {
+        <p class="status dropped">
+          {{ turn().dropped === 1 ? '1 citation was' : turn().dropped + ' citations were' }} removed
+          because {{ turn().dropped === 1 ? 'it' : 'they' }} didn't match a source.
+        </p>
+      }
+      @if (turn().sources.length > 0) {
+        <p class="searched">Sources sent to the model:</p>
+        <app-source-list [sources]="turn().sources" [cited]="turn().citations" (open)="cite.emit($event)" />
+      }
+    }
+  }
+</article>

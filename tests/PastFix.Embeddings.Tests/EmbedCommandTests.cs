@@ -61,6 +61,26 @@ public sealed class EmbedCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Extra_question_files_get_vectors_next_to_them_and_only_new_questions_are_sent()
+    {
+        var extraFolder = Directory.CreateDirectory(Path.Combine(_root.FullName, "answers")).FullName;
+        var extra = Path.Combine(extraFolder, "unanswerable-questions.json");
+        File.WriteAllText(extra, """[{"id":"u-1","question":"fax machine?"}]""");
+        await Run(RefreshMode.Normal);
+        _generator.Batches.Clear();
+
+        var targets = EmbedCommand.Targets(Model, DataRoot, QuestionsFolder, [extra]);
+        var reports = await EmbedCommand.RunAsync(new EmbeddingRefresher(_generator), targets, RefreshMode.Normal, new StringWriter());
+
+        var last = targets[^1];
+        Assert.Equal(Path.Combine(extraFolder, "embeddings", "test-model", "unanswerable-questions.embeddings.jsonl"), last.Path);
+        Assert.True(last.IsQuestions);
+        Assert.Equal("query: ", last.Header.Prefix);
+        Assert.Equal(["query: fax machine?"], _generator.Batches[^1]);
+        Assert.Equal(1, reports.Sum(r => r.Embedded));
+    }
+
+    [Fact]
     public void Without_a_questions_folder_only_documents_are_embedded()
     {
         Assert.All(EmbedCommand.Targets(Model, DataRoot, questionsFolder: null), t => Assert.False(t.IsQuestions));

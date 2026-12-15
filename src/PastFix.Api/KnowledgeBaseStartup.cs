@@ -8,7 +8,7 @@ using PastFix.Storage;
 namespace PastFix.Api;
 
 /// <summary>
-/// Builds the one <see cref="KnowledgeBase"/> the API serves, from Postgres, before the first request. Any setting,
+/// Builds the knowledge bases (<see cref="SearchModes"/>) the API serves, from Postgres, before the first request. Any setting,
 /// database or data problem stops startup with a message that says what to do, instead of failing requests later.
 /// </summary>
 public static class KnowledgeBaseStartup
@@ -16,16 +16,25 @@ public static class KnowledgeBaseStartup
     /// <summary>When true (Development), the data folder is loaded into the database first, as the load command does.</summary>
     public const string LoadDataFolderSetting = "Database:LoadDataFolderOnStartup";
 
+    /// <summary>
+    /// How old a usage row still 'started' must be before startup calls it abandoned. Well above the 60 second total
+    /// timeout of an answer, so another running instance's answer is never touched.
+    /// </summary>
+    public static readonly TimeSpan AbandonedAnswerAge = TimeSpan.FromMinutes(10);
+
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
     /// <summary>
-    /// Registers the knowledge base and search status, which <see cref="InitializeAsync"/> fills in before the app
-    /// runs, and the query embedder that hybrid mode uses. Tests replace <see cref="IQueryEmbedder"/>.
+    /// Registers the knowledge bases and search status, which <see cref="InitializeAsync"/> fills in before the app
+    /// runs, the query embedder that hybrid mode uses, and the database. Tests replace <see cref="IQueryEmbedder"/>.
     /// </summary>
     public static IServiceCollection AddKnowledgeBase(this IServiceCollection services)
     {
+        // One data source for the app's lifetime: startup reads the knowledge base through it, answers write usage rows.
+        services.AddSingleton(sp => Database.CreateDataSource(ConnectionStringFrom(sp.GetRequiredService<IConfiguration>())));
+
         services.AddSingleton<Holder>();
-        services.AddSingleton(sp => sp.GetRequiredService<Holder>().KnowledgeBase
+        services.AddSingleton(sp => sp.GetRequiredService<Holder>().Modes
             ?? throw new InvalidOperationException("The knowledge base was used before it was loaded."));
         services.AddSingleton(sp => sp.GetRequiredService<Holder>().Status
             ?? throw new InvalidOperationException("The search status was used before the knowledge base was loaded."));
@@ -68,15 +77,11 @@ public static class KnowledgeBaseStartup
             };
         }
 
-        var connectionString = config.GetConnectionString(Database.ConnectionStringName);
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException(
-                $"ConnectionStrings:{Database.ConnectionStringName} is not set. {StartDatabase} and run in Development, "
-                + "or set the connection string.");
-        }
+        // An unknown OpenRouter:ChatModel stops startup too; a missing key only turns answers off.
+        var answers = app.Services.GetRequiredService<AnswerAvailability>();
 
-        await using var dataSource = Database.CreateDataSource(connectionString);
+        var connectionString = ConnectionStringFrom(config);
+        var dataSource = app.Services.GetRequiredService<NpgsqlDataSource>();
         var target = new NpgsqlConnectionStringBuilder(connectionString);
         var where = $"database '{target.Database}' on {target.Host}:{target.Port}";
         try
@@ -90,15 +95,26 @@ public static class KnowledgeBaseStartup
                 app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
             }
 
+            // Answers whose process died leave 'started' rows; close the old ones (the tables exist by now).
+            var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+            var swept = await UsageStore.CancelAbandonedAsync(dataSource, now - AbandonedAnswerAge, now, cancellationToken);
+            if (swept > 0)
+            {
+                app.Logger.LogWarning("Marked {Count} usage rows left 'started' by an earlier run as cancelled.", swept);
+            }
+
             // Only the configured model's vectors are read; keyword mode reads none.
             var rows = await KnowledgeStore.ReadAsync(dataSource, hybrid?.Model, cancellationToken);
             var holder = app.Services.GetRequiredService<Holder>();
-            holder.KnowledgeBase = KnowledgeBase.Build(rows, hybrid);
+            // Keyword is always built (it ignores vectors), so it works while the embedding service is down.
+            var keyword = KnowledgeBase.Build(rows);
+            holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
             holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
             app.Logger.LogInformation(
-                "Serving {Count} clients from the {Where}, {Mode} search{Model}.",
-                holder.KnowledgeBase.Clients.Count, where, mode.ToString().ToLowerInvariant(),
-                hybrid is null ? "" : $" with {hybrid.Model.Name}");
+                "Serving {Count} clients from the {Where}, {Mode} search by default{Model}. {Answers}",
+                keyword.Clients.Count, where, mode.ToString().ToLowerInvariant(),
+                hybrid is null ? "" : $" with {hybrid.Model.Name}",
+                answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -110,6 +126,16 @@ public static class KnowledgeBaseStartup
             // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
             throw new InvalidOperationException($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
         }
+    }
+
+    private static string ConnectionStringFrom(IConfiguration config)
+    {
+        var connectionString = config.GetConnectionString(Database.ConnectionStringName);
+        return string.IsNullOrWhiteSpace(connectionString)
+            ? throw new InvalidOperationException(
+                $"ConnectionStrings:{Database.ConnectionStringName} is not set. {StartDatabase} and run in Development, "
+                + "or set the connection string.")
+            : connectionString;
     }
 
     /// <summary>OpenRouter:EmbeddingModel, which must be one of the measured OpenRouter models.</summary>
@@ -128,7 +154,7 @@ public static class KnowledgeBaseStartup
 
     private sealed class Holder
     {
-        public KnowledgeBase? KnowledgeBase { get; set; }
+        public SearchModes? Modes { get; set; }
 
         public SearchStatus? Status { get; set; }
     }

@@ -37,7 +37,7 @@ public class StoreParityTests(LoadedDatabase db) : IClassFixture<LoadedDatabase>
         foreach (var embeddingsOnly in new[] { false, true })
         {
             var fromDatabase = KnowledgeBase.Build(
-                rows, new HybridSearchOptions(new CachedQueryEmbedder(questions), model.Model) { EmbeddingsOnly = embeddingsOnly });
+                rows, new HybridSearchOptions(new StoredQueryEmbedder(questions), model.Model) { EmbeddingsOnly = embeddingsOnly });
             var fromFiles = embeddingsOnly ? TestData.EmbeddingsOnlyWith(model) : TestData.HybridWith(model);
 
             // Top 20 IDs and scores for all 59 questions.

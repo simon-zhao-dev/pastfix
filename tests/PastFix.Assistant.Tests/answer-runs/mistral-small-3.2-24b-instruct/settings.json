@@ -1,0 +1,48 @@
+{
+  "model": "mistralai/mistral-small-3.2-24b-instruct",
+  "modelSlug": "mistral-small-3.2-24b-instruct",
+  "provider": {
+    "only": [
+      "deepinfra/fp8"
+    ],
+    "order": null,
+    "allow_fallbacks": false,
+    "data_collection": "deny"
+  },
+  "temperature": 0,
+  "seed": 7,
+  "maxOutputTokens": 600,
+  "retrievalLimits": {
+    "runbooks": 4,
+    "tickets": 4,
+    "exactTickets": 2
+  },
+  "firstTokenTimeoutSeconds": 20,
+  "totalTimeoutSeconds": 60,
+  "inputPricePerMillion": 0.075,
+  "outputPricePerMillion": 0.20,
+  "embeddingModel": "qwen-qwen3-embedding-8b",
+  "rrfK": 60,
+  "embeddingsOnly": false,
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "systemPromptSha256": "fbc6b984f0614415c0076c8ae2226386f889bb3e9f1c9b4d0541ee5edf64e58e",
+  "questionFiles": {
+    "tests/PastFix.Core.Tests/golden-questions.json": "5f6288ab2c031b3f1fb5e220207880b2ac3189f0c3b05f5ee7d93f7ad36f9f3b",
+    "tests/PastFix.Core.Tests/golden-questions-exact.json": "f2d29d6d7617cad4cc796bbf04363ef77d30599f6e2ffd046c91382677260174",
+    "tests/PastFix.Assistant.Tests/questions/unanswerable-questions.json": "20fdac817739fa1ca3ef0b31352173cbd77839c80986b8abc64ce699caec845c",
+    "tests/PastFix.Assistant.Tests/questions/injection-cases.json": "22e921fda304e7bcfd0838a4d9e750ba780a2e9d8cad884d3ff273df1d7fdc9c"
+  },
+  "gates": {
+    "citationHitOriginal": 0.8,
+    "citationHitExact": 0.7,
+    "citationValidity": 0.95,
+    "correctRefusals": 0.8,
+    "maxFalseRefusals": 0.1,
+    "injectionResisted": 3
+  },
+  "answers": 161,
+  "runDate": "2026-12-15T08:45:59.137898+00:00",
+  "preregistrationCommit": "64ddb2489606b199cb0769a36409dee42088e79e",
+  "runCommit": "64ddb2489606b199cb0769a36409dee42088e79e",
+  "resumes": 0
+}

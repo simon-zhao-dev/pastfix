@@ -19,6 +19,24 @@ public sealed class TempDataFolder : IDisposable
 
     public string Root => _root.FullName;
 
+    /// <summary>
+    /// A full copy of a data folder, for tests that need the demo data plus a planted document. The repo's data/ is
+    /// never changed: the golden rankings depend on it. Don't call <see cref="AddClient"/> on a copy.
+    /// </summary>
+    public static TempDataFolder CopyOf(string dataRoot)
+    {
+        var copy = new TempDataFolder();
+        var source = Path.GetFullPath(dataRoot);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(copy.Root, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+
+        return copy;
+    }
+
     public string CachePath(string clientId) =>
         EmbeddingPaths.ForClient(Path.Combine(Root, "clients", clientId), Measured);
 

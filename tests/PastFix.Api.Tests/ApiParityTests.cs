@@ -33,7 +33,7 @@ public class ApiParityTests(ApiFactory keyword, HybridApiFactory hybrid) : IClas
         foreach (var q in questions)
         {
             var path = q.Kind == "ticket" ? "tickets" : "runbooks";
-            var url = $"/api/clients/{q.Client}/{path}/search?max=20&q={Uri.EscapeDataString(q.Question)}";
+            var url = $"/api/clients/{q.Client}/{path}/search?mode={mode}&max=20&q={Uri.EscapeDataString(q.Question)}";
 
             var viaApi = q.Kind == "ticket"
                 ? (await http.GetFromJsonAsync<List<TicketHit>>(url))!.Select(h => (h.TicketId, h.Score)).ToList()
