@@ -176,7 +176,9 @@ public sealed class PreregistrationTests : IDisposable
     public void The_frozen_paths_cover_all_source_data_and_question_sets()
     {
         Assert.Equal(
-            ["src", "data", "tests/PastFix.Core.Tests/golden-questions*.json", "tests/PastFix.Core.Tests/embeddings", "tests/PastFix.Assistant.Tests/questions"],
+            ["src", "data", "tests/PastFix.Core.Tests/golden-questions*.json", "tests/PastFix.Core.Tests/embeddings", "tests/PastFix.Assistant.Tests/questions",
+                "tests/PastFix.Assistant.Tests/AnswerPreregistrationTests.cs", "tests/PastFix.Assistant.Tests/PastFix.Assistant.Tests.csproj",
+                "Directory.Build.props", "PastFix.slnx"],
             Preregistration.FrozenPaths);
 
         // Every frozen path matches something, so a typo can't make the check pass vacuously.

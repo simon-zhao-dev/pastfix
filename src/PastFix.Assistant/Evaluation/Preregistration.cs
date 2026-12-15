@@ -12,7 +12,8 @@ public static partial class Preregistration
 {
     /// <summary>
     /// What the run measures, as repo-relative paths (a folder covers everything in it): all source code, the data,
-    /// the golden question sets and their stored vectors, and the evaluation's own question sets with their vectors.
+    /// the golden question sets and their stored vectors, the evaluation's own question sets with their vectors, and the
+    /// registered settings test, the test project file and the build files that decide how everything is compiled.
     /// </summary>
     public static IReadOnlyList<string> FrozenPaths { get; } =
     [
@@ -20,7 +21,11 @@ public static partial class Preregistration
         "data",
         "tests/PastFix.Core.Tests/golden-questions*.json",
         "tests/PastFix.Core.Tests/embeddings",
-        "tests/PastFix.Assistant.Tests/questions"
+        "tests/PastFix.Assistant.Tests/questions",
+        "tests/PastFix.Assistant.Tests/AnswerPreregistrationTests.cs",
+        "tests/PastFix.Assistant.Tests/PastFix.Assistant.Tests.csproj",
+        "Directory.Build.props",
+        "PastFix.slnx"
     ];
 
     /// <summary>
