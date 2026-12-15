@@ -25,6 +25,10 @@ public static class OpenApiSetup
             options.AddDocumentTransformer((document, _, _) =>
             {
                 document.Servers = null;
+                document.Info.Title = "PastFix API";
+                document.Info.Version = "v1";
+                // The generator tags every operation with the assembly name, which says nothing to a client.
+                document.Tags = null;
                 Describe(document.Components!.Schemas!);
                 DescribeOperations(document);
                 return Task.CompletedTask;
@@ -62,8 +66,13 @@ public static class OpenApiSetup
         SetEnum(schemas, nameof(HealthResponse), "searchMode", Modes);
         ((OpenApiSchema)((OpenApiSchema)schemas[nameof(HealthResponse)].Properties!["searchModes"]).Items!).Enum = Values(Modes);
 
-        // The body may be left out of the mode, and the sources leave out the fields that do not apply to them.
-        Optional(schemas, "AnswerRequest", "question", "mode");
+        SetEnum(schemas, "AnswerEventSourcesEvent", "mode", Modes);
+
+        // The question is always needed (the handler answers a missing one with a 400); the mode may be left out.
+        ((OpenApiSchema)schemas["AnswerRequest"].Properties!["question"]).Type = JsonSchemaType.String;
+        ((OpenApiSchema)schemas["AnswerRequest"]).Required = new HashSet<string> { "question" };
+        // The sources leave out the fields that do not apply to them.
+        Optional(schemas, "AnswerRequest", "mode");
         Optional(schemas, nameof(SourceRef), "section", "runbookId", "ticketId");
     }
 
@@ -73,6 +82,7 @@ public static class OpenApiSetup
         {
             foreach (var operation in item.Operations!.Values)
             {
+                operation.Tags?.Clear();
                 // ?mode= on the search routes.
                 foreach (var parameter in operation.Parameters?.Where(p => p.Name == "mode") ?? [])
                 {
@@ -84,7 +94,8 @@ public static class OpenApiSetup
         // The handler takes the body as nullable (a missing body is a 400 the handler words itself), which the generator
         // writes as "null or AnswerRequest". Clients always send one, so the document says so.
         var answers = document.Paths["/api/clients/{clientId}/answers"].Operations![HttpMethod.Post];
-        answers.RequestBody!.Content!["application/json"].Schema = new OpenApiSchemaReference(nameof(AnswerRequest), document);
+        ((OpenApiRequestBody)answers.RequestBody!).Required = true;
+        answers.RequestBody.Content!["application/json"].Schema = new OpenApiSchemaReference(nameof(AnswerRequest), document);
     }
 
     private static IList<JsonNode> Values(string[] values) => values.Select(v => (JsonNode)JsonValue.Create(v)!).ToList();

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PastFix.Assistant;
 using PastFix.Core;
+using PastFix.TestSupport;
 using PastFix.Core.Loading;
 
 namespace PastFix.Api.Tests;
@@ -132,4 +134,62 @@ public class OpenApiContractTests(ApiFactory factory) : IClassFixture<ApiFactory
     private static string Normalize(JsonNode document) =>
         document.ToJsonString(new JsonSerializerOptions { WriteIndented = true })
             .Replace("\r\n", "\n").TrimEnd('\n') + "\n";
+}
+
+/// <summary>
+/// The document must describe what the stream really sends: for real events, every JSON key is a documented property
+/// and every required property is present. Otherwise the generated TypeScript types would lie.
+/// </summary>
+public class OpenApiStreamConformanceTests
+{
+    [Fact]
+    public async Task Success_stream_events_match_their_schemas()
+    {
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.Text("Recreate the profile [DC-1042]."), ScriptedChatClient.Usage(1200, 80, 0.00012m),
+            ScriptedChatClient.Finish("stop"));
+        var (document, events) = await StreamAsync(chat);
+
+        Assert.Equal(new[] { "sources", "delta", "citation", "usage", "done" }, events.Select(e => e.Event).Distinct());
+        AssertConform(document, events);
+    }
+
+    [Fact]
+    public async Task Error_stream_event_matches_its_schema()
+    {
+        var chat = new ScriptedChatClient(ScriptedChatClient.Fail(new ChatModelException("boom")));
+        var (document, events) = await StreamAsync(chat);
+
+        Assert.Equal("error", events[^1].Event);
+        AssertConform(document, events);
+    }
+
+    private static async Task<(JsonNode Document, List<SseEvent> Events)> StreamAsync(ScriptedChatClient chat)
+    {
+        await using var factory = new ApiFactory { ScriptedChat = chat };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        var document = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!;
+        var events = await AnswerRequests.AnswerAsync(http, "dental-clinic",
+            "How did we fix Outlook sync last time? New emails not showing in Outlook but fine on the web.");
+        return (document, events);
+    }
+
+    private static void AssertConform(JsonNode document, List<SseEvent> events)
+    {
+        var union = document["components"]!["schemas"]!["AnswerEvent"]!;
+        var schemas = document["components"]!["schemas"]!;
+        foreach (var e in events)
+        {
+            Assert.Equal(e.Event, e.Type);
+            var reference = union["discriminator"]!["mapping"]![e.Event]!.GetValue<string>();
+            var schema = schemas[reference["#/components/schemas/".Length..]]!;
+            var documented = schema["properties"]!.AsObject().Select(p => p.Key).ToHashSet();
+            var sent = e.Data.EnumerateObject().Select(p => p.Name).ToHashSet();
+
+            Assert.Empty(sent.Except(documented));
+            Assert.Empty(schema["required"]!.AsArray().Select(r => r!.GetValue<string>()).Except(sent));
+            Assert.DoesNotContain("eventName", sent);
+        }
+    }
 }

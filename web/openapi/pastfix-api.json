@@ -1,15 +1,12 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "PastFix.Api | v1",
-    "version": "1.0.0"
+    "title": "PastFix API",
+    "version": "v1"
   },
   "paths": {
     "/api/clients/{clientId}/answers": {
       "post": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "parameters": [
           {
             "name": "clientId",
@@ -27,7 +24,8 @@
                 "$ref": "#/components/schemas/AnswerRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -65,9 +63,6 @@
     },
     "/api/health": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -84,9 +79,6 @@
     },
     "/api/clients": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -106,9 +98,6 @@
     },
     "/api/clients/{clientId}/runbooks/search": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "parameters": [
           {
             "name": "clientId",
@@ -184,9 +173,6 @@
     },
     "/api/clients/{clientId}/runbooks/{runbookId}": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "parameters": [
           {
             "name": "clientId",
@@ -248,9 +234,6 @@
     },
     "/api/clients/{clientId}/tickets/search": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "parameters": [
           {
             "name": "clientId",
@@ -326,9 +309,6 @@
     },
     "/api/clients/{clientId}/tickets/{ticketId}": {
       "get": {
-        "tags": [
-          "PastFix.Api"
-        ],
         "parameters": [
           {
             "name": "clientId",
@@ -537,6 +517,10 @@
             "format": "uuid"
           },
           "mode": {
+            "enum": [
+              "keyword",
+              "hybrid"
+            ],
             "type": "string"
           },
           "sources": {
@@ -602,13 +586,13 @@
         }
       },
       "AnswerRequest": {
+        "required": [
+          "question"
+        ],
         "type": "object",
         "properties": {
           "question": {
-            "type": [
-              "null",
-              "string"
-            ]
+            "type": "string"
           },
           "mode": {
             "enum": [
@@ -902,10 +886,5 @@
         }
       }
     }
-  },
-  "tags": [
-    {
-      "name": "PastFix.Api"
-    }
-  ]
+  }
 }
