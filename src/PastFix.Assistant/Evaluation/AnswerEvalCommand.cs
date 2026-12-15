@@ -225,6 +225,16 @@ public static class AnswerEvalCommand
 
                 streak.Clear();
             }
+
+            // The plan ended on a short streak that never reached the stop: those are measured outcomes too.
+            if (stopped is null)
+            {
+                foreach (var held in streak)
+                {
+                    AnswerRunFiles.AppendResult(writer, held);
+                    results.Add(held);
+                }
+            }
         }
 
         var complete = results.Count == plan.Count;

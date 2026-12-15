@@ -39,6 +39,14 @@ public sealed class AnswerEvalCommandTests : IDisposable
 
     private static readonly ChatStep[] Good = [Text("Rebuild it [DC-1042]."), Usage(2000, 40, 0.0002m), Finish("stop")];
 
+    /// <summary>How many answers of the plan call the model (those with retrieved sources), from a scripted run.</summary>
+    private static readonly Lazy<int> ModelCallsCount = new(() =>
+        AnswerEvalRunner.Plan(Setup.Value.Questions)
+            .Count(p => AnswerEvalRunner.PrepareAsync(Setup.Value.KnowledgeBases.For(p), p, AnswerSettings.Preregistered)
+                .GetAwaiter().GetResult().Messages.Count > 0));
+
+    private static int ModelCalls => ModelCallsCount.Value;
+
     private string ResultsPath => Path.Combine(RunFolder, AnswerRunFiles.ResultsFile);
 
     private Task<RunReport> Run(
@@ -185,6 +193,22 @@ public sealed class AnswerEvalCommandTests : IDisposable
         Assert.True(report.Complete);
         Assert.Equal([null, AnswerErrorCodes.ModelUnavailable, AnswerErrorCodes.ModelUnavailable, null], results.Take(4).Select(r => r.Error));
         Assert.Contains("Failed answers recorded: 2 of 161.", output.ToString());
+    }
+
+    [Fact]
+    public async Task A_short_failure_streak_at_the_end_is_written_and_the_run_completes()
+    {
+        var chat = new CallByCallChatClient(call => call >= ModelCalls - 2
+            ? new ScriptedChatClient(Fail(new ChatModelException("The provider returned 502.")))
+            : new ScriptedChatClient(Good));
+
+        var report = await Run(chat);
+
+        Assert.True(report.Complete);
+        var results = AnswerRunFiles.ReadResults(ResultsPath);
+        Assert.Equal(161, results.Count);
+        Assert.Equal([AnswerErrorCodes.ModelUnavailable, AnswerErrorCodes.ModelUnavailable], results.Where(r => r.Error is not null).Select(r => r.Error));
+        Assert.Equal(results.Where(r => r.SourcesSent.Count > 0).TakeLast(2), results.Where(r => r.Error is not null));
     }
 
     [Fact]
