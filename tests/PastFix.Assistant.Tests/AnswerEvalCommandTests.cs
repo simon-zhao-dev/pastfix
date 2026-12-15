@@ -20,15 +20,13 @@ public sealed class AnswerEvalCommandTests : IDisposable
     private static readonly EvalPaths Paths = EvalPaths.FromRepo();
     private static readonly Lazy<EvalSetup> Setup = new(() =>
     {
-        var cases = EvalQuestions.LoadInjection(Paths.InjectionCases);
-        var hybrid = KnowledgeBase.Load(
-            Paths.DataRoot,
-            new HybridSearchOptions(new FakeEmbedder(Enumerable.Repeat(1f, EvalKnowledgeBases.HybridModel.Model.Dimensions).ToArray()),
-                EvalKnowledgeBases.HybridModel));
+        var hybrid = EvalKnowledgeBases.HybridOptions(
+            new FakeEmbedder(Enumerable.Repeat(1f, EvalKnowledgeBases.HybridModel.Model.Dimensions).ToArray()));
         return new EvalSetup(
             EvalQuestions.All(Paths),
-            new EvalKnowledgeBases(TestData.KnowledgeBase, hybrid, EvalKnowledgeBases.LoadInjection(Paths.DataRoot, cases)),
-            EvalQuestions.FileHashes(Paths));
+            EvalKnowledgeBases.Load(Paths.DataRoot, hybrid, EvalQuestions.LoadInjection(Paths.InjectionCases)),
+            EvalQuestions.FileHashes(Paths),
+            hybrid);
     });
 
     private readonly DirectoryInfo _runs = Directory.CreateTempSubdirectory("answer-runs");
@@ -37,9 +35,22 @@ public sealed class AnswerEvalCommandTests : IDisposable
 
     private string RunFolder => Path.Combine(_runs.FullName, ChatModels.MistralSmall32.Slug);
 
-    private Task<IReadOnlyList<ModeMetrics>> Run(ScriptedChatClient chat, StringWriter? output = null) =>
-        AnswerEvalCommand.RunAllAsync(Setup.Value, chat, ChatModels.MistralSmall32, AnswerSettings.Preregistered, Prereg, RunCommit,
-            RunFolder, output ?? new StringWriter(), new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 9, 0, 0, TimeSpan.Zero)));
+    private const string BaseUrl = "https://openrouter.example/api/v1";
+
+    private static readonly ChatStep[] Good = [Text("Rebuild it [DC-1042]."), Usage(2000, 40, 0.0002m), Finish("stop")];
+
+    private string ResultsPath => Path.Combine(RunFolder, AnswerRunFiles.ResultsFile);
+
+    private Task<RunReport> Run(
+        IChatClient chat, StringWriter? output = null, string runCommit = RunCommit, string baseUrl = BaseUrl,
+        CancellationToken cancellationToken = default) =>
+        AnswerEvalCommand.RunAllAsync(Setup.Value, chat, ChatModels.MistralSmall32, AnswerSettings.Preregistered, Prereg, runCommit,
+            baseUrl, RunFolder, output ?? new StringWriter(), new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 9, 0, 0, TimeSpan.Zero)),
+            cancellationToken);
+
+    /// <summary>A model that fails on the given calls (counted from 0) and answers the rest.</summary>
+    private static CallByCallChatClient FailingOn(params int[] calls) =>
+        new(call => new ScriptedChatClient(calls.Contains(call) ? [Fail(new ChatModelException("The provider returned 502."))] : Good));
 
     [Fact]
     public async Task Dry_run_needs_no_key()
@@ -108,7 +119,8 @@ public sealed class AnswerEvalCommandTests : IDisposable
         var chat = new ScriptedChatClient(Text("Rebuild the profile "), Text("[DC-1042]."), Usage(2000, 40, 0.0002m), Finish("stop"));
         var output = new StringWriter();
 
-        var metrics = await Run(chat, output);
+        var report = await Run(chat, output);
+        var metrics = report.Metrics;
 
         Assert.Equal(161, chat.Calls.Count);
         var results = AnswerRunFiles.ReadResults(Path.Combine(RunFolder, AnswerRunFiles.ResultsFile));
@@ -134,6 +146,11 @@ public sealed class AnswerEvalCommandTests : IDisposable
         Assert.Equal(4, settings.RetrievalLimits.Runbooks);
         Assert.Equal(EvalKnowledgeBases.HybridModel.Slug, settings.EmbeddingModel);
         Assert.Equal(161, settings.Answers);
+        Assert.Equal(60, settings.RrfK);
+        Assert.False(settings.EmbeddingsOnly);
+        Assert.Equal(BaseUrl, settings.BaseUrl);
+        Assert.Equal(0, settings.Resumes);
+        Assert.True(report.Complete);
         Assert.Equal(4, settings.QuestionFiles.Count);
         Assert.Equal(AnswerGates.Preregistered, settings.Gates);
 
@@ -159,25 +176,107 @@ public sealed class AnswerEvalCommandTests : IDisposable
     [Fact]
     public async Task A_failed_answer_is_recorded_and_the_run_goes_on()
     {
-        var chat = new ScriptedChatClient(Fail(new ChatModelException("The provider returned 502.")));
+        var report = await Run(FailingOn(1, 2));
 
-        await Run(chat);
-
-        var results = AnswerRunFiles.ReadResults(Path.Combine(RunFolder, AnswerRunFiles.ResultsFile));
+        var results = AnswerRunFiles.ReadResults(ResultsPath);
         Assert.Equal(161, results.Count);
-        Assert.All(results, r => Assert.Equal(AnswerErrorCodes.ModelUnavailable, r.Error));
+        Assert.True(report.Complete);
+        Assert.Equal([null, AnswerErrorCodes.ModelUnavailable, AnswerErrorCodes.ModelUnavailable, null], results.Take(4).Select(r => r.Error));
     }
 
     [Fact]
-    public async Task A_run_never_overwrites_published_results()
+    public async Task Three_failures_in_a_row_stop_the_run_for_a_resume()
     {
-        Directory.CreateDirectory(RunFolder);
-        await File.WriteAllTextAsync(Path.Combine(RunFolder, AnswerRunFiles.ResultsFile), "{}\n");
+        var output = new StringWriter();
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ScriptedChatClient(Text("x"))));
+        var report = await Run(FailingOn(4, 5, 6), output);
+
+        Assert.False(report.Complete);
+        Assert.Equal(7, AnswerRunFiles.ReadResults(ResultsPath).Count);
+        Assert.Contains("3 model failures in a row", output.ToString());
+        Assert.Contains("incomplete", output.ToString());
+        Assert.Contains("resume", output.ToString());
+    }
+
+    [Fact]
+    public async Task A_resumed_run_asks_only_the_unanswered_questions()
+    {
+        await Run(FailingOn(4, 5, 6));
+        var saved = File.ReadAllLines(ResultsPath);
+        var chat = new CallByCallChatClient(_ => new ScriptedChatClient(Good));
+
+        var report = await Run(chat);
+
+        Assert.True(report.Complete);
+        var lines = File.ReadAllLines(ResultsPath);
+        Assert.Equal(161, lines.Length);
+        Assert.Equal(saved, lines.Take(7));
+        var results = AnswerRunFiles.ReadResults(ResultsPath);
+        Assert.Equal(results.Skip(7).Count(r => r.SourcesSent.Count > 0), chat.Calls);
+        Assert.Equal(AnswerEvalRunner.Plan(Setup.Value.Questions).Select(p => (p.Question.Id, p.Mode)), results.Select(r => (r.QuestionId, r.Mode)));
+        Assert.Equal(1, AnswerRunFiles.ReadSettings(Path.Combine(RunFolder, AnswerRunFiles.SettingsFile)).Resumes);
+    }
+
+    [Theory]
+    [InlineData("3333333333333333333333333333333333333333", BaseUrl, "runCommit")]
+    [InlineData(RunCommit, "https://elsewhere.example/v1", "baseUrl")]
+    public async Task A_run_with_other_settings_refuses_to_resume(string runCommit, string baseUrl, string differs)
+    {
+        await Run(FailingOn(0, 1, 2));
+        var saved = File.ReadAllText(ResultsPath);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ScriptedChatClient(Good), runCommit: runCommit, baseUrl: baseUrl));
+
+        Assert.Contains(differs, error.Message);
+        Assert.Equal(saved, File.ReadAllText(ResultsPath));
+    }
+
+    [Fact]
+    public async Task A_line_cut_off_mid_write_stops_the_resume_instead_of_guessing()
+    {
+        await Run(FailingOn(0, 1, 2));
+        File.AppendAllText(ResultsPath, "{\"questionId\":\"original-04\",\"cli");
+
+        var error = await Assert.ThrowsAsync<FormatException>(() => Run(new ScriptedChatClient(Good)));
+
+        Assert.Contains("Line 4", error.Message);
+    }
+
+    [Fact]
+    public async Task Cancelling_stops_cleanly_with_the_resume_hint()
+    {
+        using var cancel = new CancellationTokenSource();
+        await cancel.CancelAsync();
+        var output = new StringWriter();
+
+        var report = await Run(new ScriptedChatClient(Good), output, cancellationToken: cancel.Token);
+
+        Assert.False(report.Complete);
+        Assert.Contains("Cancelled.", output.ToString());
+        Assert.Contains("resume", output.ToString());
+    }
+
+    [Fact]
+    public async Task A_complete_run_is_never_replaced()
+    {
+        await Run(new ScriptedChatClient(Good));
+        var saved = await File.ReadAllTextAsync(ResultsPath);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ScriptedChatClient(Good)));
 
         Assert.Contains("already", error.Message);
-        Assert.Equal("{}\n", await File.ReadAllTextAsync(Path.Combine(RunFolder, AnswerRunFiles.ResultsFile)));
+        Assert.Equal(saved, await File.ReadAllTextAsync(ResultsPath));
+    }
+
+    [Fact]
+    public async Task Results_without_settings_are_left_alone()
+    {
+        Directory.CreateDirectory(RunFolder);
+        await File.WriteAllTextAsync(ResultsPath, "{}\n");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new ScriptedChatClient(Good)));
+
+        Assert.Equal("{}\n", await File.ReadAllTextAsync(ResultsPath));
     }
 
     [Fact]
@@ -211,5 +310,25 @@ public sealed class AnswerEvalCommandTests : IDisposable
         Assert.True(json.RootElement.GetProperty("truncated").GetBoolean());
         Assert.Equal("estimate", json.RootElement.GetProperty("costSource").GetString());
         Assert.Equal(2, json.RootElement.GetProperty("rawCitations").GetArrayLength());
+    }
+}
+
+/// <summary>A chat client that hands each call to a fresh scripted client of its own, so calls can differ.</summary>
+internal sealed class CallByCallChatClient(Func<int, ScriptedChatClient> clientFor) : IChatClient
+{
+    public int Calls { get; private set; }
+
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        clientFor(Calls++).GetStreamingResponseAsync(messages, options, cancellationToken);
+
+    public Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        clientFor(Calls++).GetResponseAsync(messages, options, cancellationToken);
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public void Dispose()
+    {
     }
 }

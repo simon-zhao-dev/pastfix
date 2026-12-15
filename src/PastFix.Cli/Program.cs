@@ -181,8 +181,9 @@ static async Task<int> EvalAnswers(Dictionary<string, string?> options, IConfigu
         return 0;
     }
 
-    await AnswerEvalCommand.RunAsync(paths, options["--preregistration"]!, chat, Console.Out, cancellationToken);
-    return 0;
+    // An incomplete run (outage or Ctrl+C) exits non-zero; running the same command again resumes it.
+    var report = await AnswerEvalCommand.RunAsync(paths, options["--preregistration"]!, chat, openRouter.BaseUrl, Console.Out, cancellationToken);
+    return report.Complete ? 0 : 1;
 }
 
 static bool MissingKey(OpenRouterOptions openRouter)

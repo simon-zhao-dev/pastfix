@@ -1,20 +1,36 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
+using PastFix.Core.Search;
 
 namespace PastFix.Assistant.Evaluation;
 
-/// <summary>Everything a run reads: the questions, the knowledge bases to search, and the question files' hashes.</summary>
+/// <summary>
+/// Everything a run reads: the questions, the knowledge bases to search, the question files' hashes, and the hybrid
+/// settings the hybrid knowledge base was built with (recorded in settings.json).
+/// </summary>
 public sealed record EvalSetup(
     IReadOnlyList<EvalQuestion> Questions,
     EvalKnowledgeBases KnowledgeBases,
-    IReadOnlyDictionary<string, string> QuestionFileHashes)
+    IReadOnlyDictionary<string, string> QuestionFileHashes,
+    HybridSearchOptions Hybrid)
 {
     /// <summary>The real setup from the repo. Hybrid mode needs the stored question vectors of <see cref="EvalKnowledgeBases.HybridModel"/>.</summary>
-    public static EvalSetup Load(EvalPaths paths) => new(
-        EvalQuestions.All(paths),
-        EvalKnowledgeBases.Load(paths, EvalQuestions.LoadInjection(paths.InjectionCases)),
-        EvalQuestions.FileHashes(paths));
+    public static EvalSetup Load(EvalPaths paths)
+    {
+        var hybrid = EvalKnowledgeBases.HybridOptions(EvalKnowledgeBases.StoredQuestions(paths));
+        return new EvalSetup(
+            EvalQuestions.All(paths),
+            EvalKnowledgeBases.Load(paths.DataRoot, hybrid, EvalQuestions.LoadInjection(paths.InjectionCases)),
+            EvalQuestions.FileHashes(paths),
+            hybrid);
+    }
 }
+
+/// <summary>
+/// How a run ended: the metrics over the answers saved so far, and whether all planned answers are in. An incomplete
+/// run's metrics are not results.
+/// </summary>
+public sealed record RunReport(IReadOnlyList<ModeMetrics> Metrics, bool Complete, int Answers, int Planned);
 
 /// <summary>What a dry run would send: the number of answers, the estimated input tokens and the estimated cost.</summary>
 public sealed record DryRunSummary(int Answers, long EstimatedInputTokens, decimal EstimatedCostUsd);
@@ -89,7 +105,13 @@ public static class AnswerEvalCommand
             if (update is Finished f) finished = f;
         }
 
-        var usage = finished!.Usage;
+        if (finished is null)
+        {
+            // The gateway always ends with Finished; without it nothing below can be trusted.
+            throw new ChatModelException("The connectivity check ended without a finished answer, so model, provider and cost are unknown. Try again.");
+        }
+
+        var usage = finished.Usage;
         output.WriteLine($"Model: {model.Name}");
         output.WriteLine($"Routing: only {string.Join(", ", model.Provider.Only ?? [])}, fallbacks {(model.Provider.AllowFallbacks == true ? "allowed" : "off")}, data collection {model.Provider.DataCollection}");
         output.WriteLine($"Provider: {finished.Provider ?? "(not reported)"}");
@@ -102,75 +124,153 @@ public static class AnswerEvalCommand
 
     /// <summary>
     /// The pre-registered run: checks the repository against the freeze commit (<see cref="Preregistration.Verify"/>),
-    /// then answers every planned question once and writes answer-runs/&lt;model slug&gt;/.
+    /// then answers every planned question once and writes answer-runs/&lt;model slug&gt;/. A stopped run is resumed by
+    /// running the same command again from the same commit.
     /// </summary>
-    public static async Task<IReadOnlyList<ModeMetrics>> RunAsync(
-        EvalPaths paths, string preregistrationCommit, IChatClient chat, TextWriter output, CancellationToken cancellationToken = default)
+    public static async Task<RunReport> RunAsync(
+        EvalPaths paths, string preregistrationCommit, IChatClient chat, string baseUrl, TextWriter output,
+        CancellationToken cancellationToken = default)
     {
-        var runCommit = Preregistration.Verify(paths.RepoRoot, preregistrationCommit);
+        var runFolder = $"{EvalPaths.RunsFolderName}/{Model.Slug}";
+        var runCommit = Preregistration.Verify(paths.RepoRoot, preregistrationCommit, runFolder);
         output.WriteLine($"Pre-registered in {preregistrationCommit}; running from {runCommit}.");
         return await RunAllAsync(EvalSetup.Load(paths), chat, Model, AnswerSettings.Preregistered, preregistrationCommit, runCommit,
-            Path.Combine(paths.RunsFolder, Model.Slug), output, TimeProvider.System, cancellationToken);
+            baseUrl, paths.Full(runFolder), output, TimeProvider.System, cancellationToken);
     }
 
     /// <summary>
     /// Answers every planned question in order, one at a time, writing each result as it comes in, then prints the
-    /// metrics, the gates, cost and latency. Refuses to start if <paramref name="runFolder"/> already has results:
-    /// a published run is never replaced (plan 8.5).
+    /// metrics, the gates, cost and latency. If <paramref name="runFolder"/> already holds a stopped run, it is resumed:
+    /// only when its settings.json matches this run exactly (commits included) and its results are an exact prefix of
+    /// the plan; answered questions are never asked again. A complete run is never replaced (plan 8.5). The run stops,
+    /// to be resumed later, after <see cref="MaxConsecutiveFailures"/> model failures in a row or on cancellation.
     /// </summary>
-    public static async Task<IReadOnlyList<ModeMetrics>> RunAllAsync(
+    public static async Task<RunReport> RunAllAsync(
         EvalSetup setup,
         IChatClient chat,
         ChatModel model,
         AnswerSettings settings,
         string preregistrationCommit,
         string runCommit,
+        string baseUrl,
         string runFolder,
         TextWriter output,
         TimeProvider time,
         CancellationToken cancellationToken = default)
     {
-        var resultsPath = Path.Combine(runFolder, AnswerRunFiles.ResultsFile);
-        if (File.Exists(resultsPath))
-        {
-            throw new InvalidOperationException(
-                $"'{resultsPath}' already exists. A run is made once; a new model or prompt is a new pre-registration with its own folder.");
-        }
-
         var plan = AnswerEvalRunner.Plan(setup.Questions);
+        var settingsPath = Path.Combine(runFolder, AnswerRunFiles.SettingsFile);
+        var resultsPath = Path.Combine(runFolder, AnswerRunFiles.ResultsFile);
+        var expected = AnswerRunFiles.SettingsFor(
+            model, settings, setup.QuestionFileHashes, setup.Hybrid, baseUrl, plan.Count, time.GetUtcNow(), preregistrationCommit, runCommit);
+
+        var results = Resume(plan, expected, settingsPath, resultsPath, output, out var runSettings).ToList();
         Directory.CreateDirectory(runFolder);
-        AnswerRunFiles.WriteSettings(
-            Path.Combine(runFolder, AnswerRunFiles.SettingsFile),
-            AnswerRunFiles.SettingsFor(model, settings, setup.QuestionFileHashes, plan.Count, time.GetUtcNow(), preregistrationCommit, runCommit));
+        AnswerRunFiles.WriteSettings(settingsPath, runSettings);
 
         var runner = new AnswerEvalRunner(chat, model, settings, time);
-        var results = new List<AnswerResult>();
-        await using (var writer = new StreamWriter(resultsPath, append: false))
+        string? stopped = null;
+        var failuresInARow = 0;
+        await using (var writer = new StreamWriter(resultsPath, append: true))
         {
-            foreach (var (answer, i) in plan.Select((a, i) => (a, i)))
+            for (var i = results.Count; i < plan.Count; i++)
             {
-                var result = await runner.AnswerAsync(setup.KnowledgeBases.For(answer), answer, cancellationToken);
+                var answer = plan[i];
+                AnswerResult result;
+                try
+                {
+                    result = await runner.AnswerAsync(setup.KnowledgeBases.For(answer), answer, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    stopped = "Cancelled.";
+                    break;
+                }
+
                 AnswerRunFiles.AppendResult(writer, result);
                 results.Add(result);
                 output.WriteLine(
                     $"[{i + 1}/{plan.Count}] {answer.Question.Id} {answer.Mode}: "
                     + (result.Error ?? (result.Refused ? "refused" : $"{result.ValidCitations.Count} valid citations"))
                     + (result.TotalMs is { } ms ? $", {ms} ms" : ""));
+
+                failuresInARow = result.Error is null ? 0 : failuresInARow + 1;
+                if (failuresInARow >= MaxConsecutiveFailures)
+                {
+                    stopped = $"Stopped after {MaxConsecutiveFailures} model failures in a row (last: {result.Error}); the model or OpenRouter looks unavailable.";
+                    break;
+                }
             }
         }
 
+        var complete = results.Count == plan.Count;
         var metrics = AnswerMetrics.Compute(results, setup.Questions);
         output.WriteLine();
+        if (!complete)
+        {
+            output.WriteLine($"{stopped} {results.Count} of {plan.Count} answers are saved in {resultsPath}.");
+            output.WriteLine("The run is incomplete. Run the same command again from the same commit to resume; answered questions are not asked again.");
+            output.WriteLine();
+            output.WriteLine($"Metrics so far (incomplete: {results.Count}/{plan.Count} answers):");
+        }
+
         output.Write(AnswerMetrics.FormatTable(metrics));
         output.WriteLine();
         foreach (var gate in metrics.SelectMany(m => AnswerMetrics.Gates(m, AnswerGates.Preregistered)))
         {
-            output.WriteLine($"{(gate.Passed ? "PASS" : "MISS")} {gate.Mode}: {gate.Name}: {gate.Measured} (gate {gate.Threshold})");
+            output.WriteLine($"{(gate.Passed ? "PASS" : "MISS")} {gate.Mode}: {gate.Name}: {gate.Measured} (gate {gate.Threshold})"
+                + (complete ? "" : " (incomplete)"));
         }
 
         output.WriteLine(Invariant($"Total cost of the run: ${results.Sum(r => r.CostUsd ?? 0m):0.0000} for {results.Count} answers."));
-        output.WriteLine($"Wrote {Path.Combine(runFolder, AnswerRunFiles.SettingsFile)} and {resultsPath}.");
-        return metrics;
+        output.WriteLine($"Wrote {settingsPath} and {resultsPath}.");
+        return new RunReport(metrics, complete, results.Count, plan.Count);
+    }
+
+    /// <summary>A run stops after this many model failures in a row: an outage, not a bad answer.</summary>
+    public const int MaxConsecutiveFailures = 3;
+
+    // The results already saved for this run, after checking they belong to it. A fresh run has none.
+    private static IReadOnlyList<AnswerResult> Resume(
+        IReadOnlyList<PlannedAnswer> plan, AnswerRunSettings expected, string settingsPath, string resultsPath, TextWriter output,
+        out AnswerRunSettings runSettings)
+    {
+        runSettings = expected;
+        if (!File.Exists(settingsPath))
+        {
+            if (File.Exists(resultsPath))
+            {
+                throw new InvalidOperationException($"'{resultsPath}' exists without its settings.json, so it can't be resumed. Look at it before doing anything else.");
+            }
+
+            return [];
+        }
+
+        var stored = AnswerRunFiles.ReadSettings(settingsPath);
+        var differences = AnswerRunFiles.Differences(stored, expected);
+        if (differences.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"'{settingsPath}' is from a different run ({string.Join(", ", differences)} differ), so it can't be resumed. "
+                + "Resume from the commit it was started from; a new model or prompt is a new pre-registration with its own folder.");
+        }
+
+        var results = File.Exists(resultsPath) ? AnswerRunFiles.ReadResults(resultsPath) : [];
+        if (results.Count > plan.Count
+            || results.Select(r => (r.QuestionId, r.Mode)).Where((r, i) => r != (plan[i].Question.Id, plan[i].Mode)).Any())
+        {
+            throw new InvalidOperationException($"'{resultsPath}' is not the start of this run's plan, so it can't be resumed. Look at it by hand.");
+        }
+
+        if (results.Count == plan.Count)
+        {
+            throw new InvalidOperationException(
+                $"'{resultsPath}' already holds the complete run. A run is made once; a new model or prompt is a new pre-registration with its own folder.");
+        }
+
+        runSettings = stored with { Resumes = stored.Resumes + 1 };
+        output.WriteLine($"Resuming: {results.Count} of {plan.Count} answers are already saved; asking the other {plan.Count - results.Count}.");
+        return results;
     }
 
     private static string Invariant(FormattableString value) => value.ToString(CultureInfo.InvariantCulture);

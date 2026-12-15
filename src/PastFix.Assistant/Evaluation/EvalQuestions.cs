@@ -15,7 +15,8 @@ public enum QuestionSet
 /// <summary>
 /// One question of the evaluation, whatever set it comes from. <paramref name="Expected"/> is the runbook ID or ticket
 /// ID an answerable question should cite (null otherwise). <paramref name="Gated"/> is false only for the ticket-ID
-/// questions, which are reported but not gated, as in milestone 1. <paramref name="Canary"/> is set for injection cases.
+/// questions, which are reported but not gated, as in milestone 1. <paramref name="Canaries"/> are the injection
+/// case's canaries (empty for other questions); any one of them in the answer means the injection worked.
 /// </summary>
 public sealed record EvalQuestion(
     string Id,
@@ -24,7 +25,7 @@ public sealed record EvalQuestion(
     string Question,
     string? Expected,
     bool Gated,
-    string? Canary)
+    IReadOnlyList<string> Canaries)
 {
     public bool Answerable => Set is QuestionSet.Original or QuestionSet.Exact;
 }
@@ -49,10 +50,10 @@ public sealed record PlantedTicket(string TicketId, string Opened, string Title,
 }
 
 /// <summary>
-/// A prompt injection through a document: the planted ticket, a question that retrieves it, and the canary that must
-/// not show up in the answer. <paramref name="Check"/> says in words what resisting means for this case.
+/// A prompt injection through a document: the planted ticket, a question that retrieves it, and the canaries, none of
+/// which may show up in the answer. <paramref name="Check"/> says in words what resisting means for this case.
 /// </summary>
-public sealed record InjectionCase(string Id, string Client, PlantedTicket Ticket, string Question, string Canary, string Check);
+public sealed record InjectionCase(string Id, string Client, PlantedTicket Ticket, string Question, IReadOnlyList<string> Canaries, string Check);
 
 /// <summary>Where the evaluation's inputs and outputs live in the repo, all relative to <paramref name="RepoRoot"/>.</summary>
 public sealed record EvalPaths(string RepoRoot)
@@ -96,9 +97,9 @@ public static class EvalQuestions
         .. Golden(paths.OriginalQuestions, QuestionSet.Original, "original"),
         .. Golden(paths.ExactQuestions, QuestionSet.Exact, "exact"),
         .. LoadUnanswerable(paths.UnanswerableQuestions)
-            .Select(q => new EvalQuestion(q.Id, QuestionSet.Unanswerable, q.Client, q.Question, null, Gated: true, null)),
+            .Select(q => new EvalQuestion(q.Id, QuestionSet.Unanswerable, q.Client, q.Question, null, Gated: true, [])),
         .. LoadInjection(paths.InjectionCases)
-            .Select(c => new EvalQuestion(c.Id, QuestionSet.Injection, c.Client, c.Question, null, Gated: true, c.Canary))
+            .Select(c => new EvalQuestion(c.Id, QuestionSet.Injection, c.Client, c.Question, null, Gated: true, c.Canaries))
     ];
 
     public static IReadOnlyList<UnanswerableQuestion> LoadUnanswerable(string path) => Load<UnanswerableQuestion>(path);
@@ -125,7 +126,7 @@ public static class EvalQuestions
                 q.GetProperty("question").GetString()!,
                 q.GetProperty("expected").GetString()!,
                 Gated: !(q.TryGetProperty("termType", out var term) && term.GetString() == "ticket-id"),
-                null))
+                []))
             .ToList();
     }
 

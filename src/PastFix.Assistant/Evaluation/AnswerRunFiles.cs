@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PastFix.Core;
+using PastFix.Core.Search;
 using PastFix.Embeddings;
 
 namespace PastFix.Assistant.Evaluation;
@@ -42,7 +43,8 @@ public sealed record AnswerResult
 /// <summary>
 /// settings.json: everything the run was made with (plan 8.6), so CI can compare it with the pinned settings and the
 /// prompt as they are today. Commits are full hashes: <see cref="PreregistrationCommit"/> is the freeze commit,
-/// <see cref="RunCommit"/> the commit the run was made from.
+/// <see cref="RunCommit"/> the commit the run was made from. <see cref="Resumes"/> counts how often a stopped run was
+/// continued; <see cref="RunDate"/> is when it first started.
 /// </summary>
 public sealed record AnswerRunSettings
 {
@@ -61,6 +63,15 @@ public sealed record AnswerRunSettings
     /// <summary>The slug of the embedding model behind hybrid mode.</summary>
     public required string EmbeddingModel { get; init; }
 
+    /// <summary>The reciprocal rank fusion constant of hybrid mode.</summary>
+    public required int RrfK { get; init; }
+
+    /// <summary>Whether hybrid mode left out the keyword ranking (it must not, for this run).</summary>
+    public required bool EmbeddingsOnly { get; init; }
+
+    /// <summary>The OpenRouter base URL the answers were sent to.</summary>
+    public required string BaseUrl { get; init; }
+
     public required string SystemPromptSha256 { get; init; }
 
     /// <summary>SHA-256 of each question file, keyed by its repo-relative path.</summary>
@@ -71,6 +82,7 @@ public sealed record AnswerRunSettings
     public required DateTimeOffset RunDate { get; init; }
     public required string PreregistrationCommit { get; init; }
     public required string RunCommit { get; init; }
+    public int Resumes { get; init; }
 }
 
 /// <summary>Reads and writes a run's files in tests/PastFix.Assistant.Tests/answer-runs/&lt;model slug&gt;/.</summary>
@@ -87,6 +99,8 @@ public static class AnswerRunFiles
         ChatModel model,
         AnswerSettings settings,
         IReadOnlyDictionary<string, string> questionFiles,
+        HybridSearchOptions hybrid,
+        string baseUrl,
         int answers,
         DateTimeOffset runDate,
         string preregistrationCommit,
@@ -103,7 +117,10 @@ public static class AnswerRunFiles
             TotalTimeoutSeconds = settings.TotalTimeout.TotalSeconds,
             InputPricePerMillion = model.InputPricePerMillion,
             OutputPricePerMillion = model.OutputPricePerMillion,
-            EmbeddingModel = EvalKnowledgeBases.HybridModel.Slug,
+            EmbeddingModel = hybrid.Measured?.Slug ?? hybrid.Model.Name,
+            RrfK = hybrid.RrfK,
+            EmbeddingsOnly = hybrid.EmbeddingsOnly,
+            BaseUrl = baseUrl,
             SystemPromptSha256 = Sha256(AnswerPrompt.SystemTemplate),
             QuestionFiles = questionFiles,
             Gates = AnswerGates.Preregistered,
@@ -116,6 +133,22 @@ public static class AnswerRunFiles
     /// <summary>Lowercase hex SHA-256 of UTF-8 text with line endings normalised to LF.</summary>
     public static string Sha256(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n"))));
+
+    /// <summary>
+    /// The settings that differ between two runs, by JSON name, leaving out <see cref="AnswerRunSettings.RunDate"/> and
+    /// <see cref="AnswerRunSettings.Resumes"/>, which a resumed run is allowed to differ in.
+    /// </summary>
+    public static IReadOnlyList<string> Differences(AnswerRunSettings stored, AnswerRunSettings expected)
+    {
+        var a = JsonSerializer.SerializeToElement(stored, Line);
+        var b = JsonSerializer.SerializeToElement(expected, Line);
+        return a.EnumerateObject()
+            .Select(p => p.Name)
+            .Union(b.EnumerateObject().Select(p => p.Name))
+            .Where(name => name is not ("runDate" or "resumes"))
+            .Where(name => !(a.TryGetProperty(name, out var x) && b.TryGetProperty(name, out var y) && JsonElement.DeepEquals(x, y)))
+            .ToList();
+    }
 
     public static void WriteSettings(string path, AnswerRunSettings settings) =>
         File.WriteAllText(path, JsonSerializer.Serialize(settings, Indented) + "\n");
@@ -132,10 +165,27 @@ public static class AnswerRunFiles
         writer.Flush();
     }
 
+    /// <summary>
+    /// Every result in the file. A line that can't be read (say, the process died while writing it) is an error that
+    /// names the line: the file is never repaired by guessing.
+    /// </summary>
     public static IReadOnlyList<AnswerResult> ReadResults(string path) =>
         File.ReadLines(path)
-            .Where(line => line.Length > 0)
-            .Select(line => JsonSerializer.Deserialize<AnswerResult>(line, Line)
-                ?? throw new FormatException($"'{path}' has an empty line."))
+            .Select((line, i) => (Line: line, Number: i + 1))
+            .Where(l => l.Line.Length > 0)
+            .Select(l => ReadResult(path, l.Line, l.Number))
             .ToList();
+
+    private static AnswerResult ReadResult(string path, string line, int number)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<AnswerResult>(line, Line) ?? throw new JsonException("null");
+        }
+        catch (JsonException ex)
+        {
+            throw new FormatException(
+                $"Line {number} of '{path}' is not a complete result ({ex.Message}). Look at the file and fix or remove that line by hand before resuming.");
+        }
+    }
 }

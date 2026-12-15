@@ -23,22 +23,26 @@ public sealed record EvalKnowledgeBases(KnowledgeBase Keyword, KnowledgeBase Hyb
         : answer.Mode == AnswerEvalRunner.HybridMode ? Hybrid
         : Keyword;
 
-    public static EvalKnowledgeBases Load(EvalPaths paths, IReadOnlyList<InjectionCase> cases)
-    {
-        // Every question the run asks in hybrid mode needs a stored vector; a missing file names the embed command.
-        var questionSets = new[] { paths.OriginalQuestions, paths.ExactQuestions, paths.UnanswerableQuestions }
+    /// <summary>The hybrid settings of the run: <see cref="HybridModel"/> with the defaults (RRF k = 60, keyword half on).</summary>
+    public static HybridSearchOptions HybridOptions(IQueryEmbedder embedder) => new(embedder, HybridModel);
+
+    /// <summary>
+    /// The stored vectors of every question the run asks in hybrid mode (golden and unanswerable), so hybrid search
+    /// needs no live embeddings. A missing or stale file fails with the embed command that rebuilds it.
+    /// </summary>
+    public static StoredQueryEmbedder StoredQuestions(EvalPaths paths) => new(
+        new[] { paths.OriginalQuestions, paths.ExactQuestions, paths.UnanswerableQuestions }
             .Select(file => EmbeddingCache.Load(
                 VectorsOf(file),
                 EmbeddingCacheHeader.ForQueries(HybridModel.Model, digest: null),
                 QuestionTexts(file).Select(EmbeddingItem.ForQuery).ToList(),
                 DataFiles.RebuildCommand(HybridModel)))
-            .ToList();
+            .ToList());
 
-        return new EvalKnowledgeBases(
-            KnowledgeBase.Load(paths.DataRoot),
-            KnowledgeBase.Load(paths.DataRoot, new HybridSearchOptions(new StoredQueryEmbedder(questionSets), HybridModel)),
-            LoadInjection(paths.DataRoot, cases));
-    }
+    public static EvalKnowledgeBases Load(string dataRoot, HybridSearchOptions hybrid, IReadOnlyList<InjectionCase> cases) => new(
+        KnowledgeBase.Load(dataRoot),
+        KnowledgeBase.Load(dataRoot, hybrid),
+        LoadInjection(dataRoot, cases));
 
     /// <summary>
     /// Keyword search over data/ with each case's ticket added to its own client, in memory only. Keyword mode,
