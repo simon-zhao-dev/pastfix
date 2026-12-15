@@ -35,9 +35,12 @@ function pushText(segments: Segment[], text: string): void {
   }
 }
 
-/** Removing a citation can leave "Fix it ." behind; close the gap before . and , (display only). */
+/**
+ * Removing a citation can leave "Fix it ." behind; close the gap before . and , (display only). Only when the
+ * punctuation ends a word, so ".NET", ".env" and "v1 .2" stay as written.
+ */
 export function tidyText(text: string): string {
-  return text.replace(/ +([.,])/g, '$1');
+  return text.replace(/ +([.,])(?=\s|$)/g, '$1');
 }
 
 /** The model's sentence in a refusal: the removed `[NO_ANSWER]` can leave leading whitespace. */

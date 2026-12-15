@@ -82,6 +82,16 @@ describe('ChatStore', () => {
     expect(store.current()).toMatchObject({ status: 'error', errorMessage: 'No key.' });
   });
 
+  it('shows a friendly message when the network fails before any response', async () => {
+    fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    const store = setup();
+    await store.ask('q');
+    expect(store.current()).toMatchObject({
+      status: 'error',
+      errorMessage: "Couldn't reach the PastFix API. Check your connection and try again.",
+    });
+  });
+
   function hangingResponse(signalOut: { signal?: AbortSignal | null }) {
     fetchSpy.mockImplementation((_url: unknown, init?: RequestInit) => {
       signalOut.signal = init?.signal;

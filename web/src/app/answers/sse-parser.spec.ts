@@ -49,6 +49,11 @@ describe('parseSse', () => {
     expect(await collect(chunked('data: one\ndata: two\ndata:\n\n'))).toEqual([{ event: 'message', data: 'one\ntwo\n' }]);
   });
 
+  it('dispatches an empty data line but not an event with no data field', async () => {
+    expect(await collect(chunked('data:\n\n'))).toEqual([{ event: 'message', data: '' }]);
+    expect(await collect(chunked('event: x\nid: 1\n\n'))).toEqual([]);
+  });
+
   it('ignores comments and unknown fields', async () => {
     const messages = await collect(chunked(': keep-alive\nid: 7\nretry: 100\nfoo: bar\nevent: x\ndata: y\n\n'));
     expect(messages).toEqual([{ event: 'x', data: 'y' }]);

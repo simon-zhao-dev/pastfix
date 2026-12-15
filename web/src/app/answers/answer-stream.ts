@@ -44,12 +44,7 @@ export async function* readAnswer(
 
   let finished = false;
   for await (const message of parseSse(chunks(response.body))) {
-    let event: AnswerEvent;
-    try {
-      event = JSON.parse(message.data) as AnswerEvent;
-    } catch {
-      throw new AnswerStreamError('The answer could not be read. Try again.');
-    }
+    const event = parseEvent(message.data);
     if (!KNOWN_TYPES.has(event.type)) {
       continue;
     }
@@ -62,6 +57,19 @@ export async function* readAnswer(
   if (!finished) {
     throw new AnswerStreamError('The connection was lost before the answer finished. Try again.');
   }
+}
+
+function parseEvent(data: string): AnswerEvent {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    parsed = null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { type?: unknown }).type !== 'string') {
+    throw new AnswerStreamError('The answer could not be read. Try again.');
+  }
+  return parsed as AnswerEvent;
 }
 
 async function* chunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {

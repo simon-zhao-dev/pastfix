@@ -26,14 +26,12 @@ export class ChatPage {
     this.session.health.hasValue() && !this.session.health.value().answers ? NO_ANSWERS : null,
   );
 
-  /** Read by a screen reader when an answer ends; deltas are not announced. */
+  /** Read by a screen reader when an answer ends; deltas are not announced. An error has its own role="alert". */
   protected readonly announcement = computed(() => {
     switch (this.chat.current()?.status) {
       case 'done':
       case 'refused':
         return 'The answer is ready.';
-      case 'error':
-        return 'The answer failed.';
       case 'cancelled':
         return 'The answer was stopped.';
       default:

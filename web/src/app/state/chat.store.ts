@@ -1,6 +1,6 @@
 import { DestroyRef, inject, Injectable, computed, signal } from '@angular/core';
 import type { SearchMode, SourceRef, UsageEvent } from '../api/api-client';
-import { readAnswer } from '../answers/answer-stream';
+import { AnswerStreamError, readAnswer } from '../answers/answer-stream';
 import { SessionStore } from './session.store';
 
 export type TurnStatus = 'streaming' | 'done' | 'refused' | 'error' | 'cancelled';
@@ -116,7 +116,10 @@ export class ChatStore {
       if (!controller.signal.aborted) {
         this.patch(id, {
           status: 'error',
-          errorMessage: error instanceof Error ? error.message : 'The answer failed. Try again.',
+          errorMessage:
+            error instanceof AnswerStreamError
+              ? error.message
+              : "Couldn't reach the PastFix API. Check your connection and try again.",
         });
       }
     } finally {

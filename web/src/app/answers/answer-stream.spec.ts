@@ -64,6 +64,14 @@ describe('readAnswer', () => {
     expect(error.message).toContain('connection was lost');
   });
 
+  it('reports data that is not an event object as unreadable', async () => {
+    for (const data of ['null', '5', 'not json']) {
+      const error = await read(fetchReturning(stream(`event: delta\ndata: ${data}\n\n`))).catch((e) => e);
+      expect(error).toBeInstanceOf(AnswerStreamError);
+      expect(error.message).toContain('could not be read');
+    }
+  });
+
   it('skips event types it does not know', async () => {
     const events = await read(fetchReturning(stream(sse({ type: 'future', x: 1 }, done))));
     expect(events.map((e) => e.type)).toEqual(['done']);

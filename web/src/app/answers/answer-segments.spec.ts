@@ -47,6 +47,13 @@ describe('display tidying', () => {
     expect(tidyText('Fix it , then go .')).toBe('Fix it, then go.');
   });
 
+  it('leaves technical text alone', () => {
+    for (const text of ['Install .NET runtime', 'edit .env now', 'add .gitignore', 'upgrade to v1 .2 today']) {
+      expect(tidyText(text)).toBe(text);
+    }
+    expect(tidyText('done , then')).toBe('done, then');
+  });
+
   it('trims a refusal sentence', () => {
     expect(refusalSentence('  The runbooks do not cover this .')).toBe('The runbooks do not cover this.');
   });
