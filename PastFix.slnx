@@ -3,12 +3,14 @@
     <Project Path="src/PastFix.Cli/PastFix.Cli.csproj" />
     <Project Path="src/PastFix.Core/PastFix.Core.csproj" />
     <Project Path="src/PastFix.Api/PastFix.Api.csproj" />
+    <Project Path="src/PastFix.Assistant/PastFix.Assistant.csproj" />
     <Project Path="src/PastFix.Embeddings/PastFix.Embeddings.csproj" />
     <Project Path="src/PastFix.Storage/PastFix.Storage.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PastFix.Core.Tests/PastFix.Core.Tests.csproj" />
     <Project Path="tests/PastFix.Api.Tests/PastFix.Api.Tests.csproj" />
+    <Project Path="tests/PastFix.Assistant.Tests/PastFix.Assistant.Tests.csproj" />
     <Project Path="tests/PastFix.Embeddings.Tests/PastFix.Embeddings.Tests.csproj" />
     <Project Path="tests/PastFix.Storage.Tests/PastFix.Storage.Tests.csproj" />
     <Project Path="tests/PastFix.TestSupport/PastFix.TestSupport.csproj" />
