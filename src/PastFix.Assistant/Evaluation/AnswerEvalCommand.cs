@@ -143,7 +143,9 @@ public static class AnswerEvalCommand
     /// metrics, the gates, cost and latency. If <paramref name="runFolder"/> already holds a stopped run, it is resumed:
     /// only when its settings.json matches this run exactly (commits included) and its results are an exact prefix of
     /// the plan; answered questions are never asked again. A complete run is never replaced (plan 8.5). The run stops,
-    /// to be resumed later, after <see cref="MaxConsecutiveFailures"/> model failures in a row or on cancellation.
+    /// to be resumed later, after <see cref="MaxConsecutiveFailures"/> model failures in a row (an outage: those answers
+    /// are discarded and asked again) or on cancellation (the answer in flight is not written). A failure followed by
+    /// a success is kept as a measured outcome.
     /// </summary>
     public static async Task<RunReport> RunAllAsync(
         EvalSetup setup,
@@ -170,7 +172,10 @@ public static class AnswerEvalCommand
 
         var runner = new AnswerEvalRunner(chat, model, settings, time);
         string? stopped = null;
-        var failuresInARow = 0;
+
+        // Failures in a row are held back: if a success follows, they were the model's own failures and are written as
+        // measured outcomes; if the streak reaches the stop, it was an outage, and those questions are asked again on resume.
+        var streak = new List<AnswerResult>();
         await using (var writer = new StreamWriter(resultsPath, append: true))
         {
             for (var i = results.Count; i < plan.Count; i++)
@@ -181,25 +186,44 @@ public static class AnswerEvalCommand
                 {
                     result = await runner.AnswerAsync(setup.KnowledgeBases.For(answer), answer, cancellationToken);
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
                 {
                     stopped = "Cancelled.";
                     break;
                 }
 
-                AnswerRunFiles.AppendResult(writer, result);
-                results.Add(result);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // A failure caused by tearing down the call on Ctrl+C is not the model's: nothing is written.
+                    stopped = "Cancelled.";
+                    break;
+                }
+
                 output.WriteLine(
                     $"[{i + 1}/{plan.Count}] {answer.Question.Id} {answer.Mode}: "
                     + (result.Error ?? (result.Refused ? "refused" : $"{result.ValidCitations.Count} valid citations"))
                     + (result.TotalMs is { } ms ? $", {ms} ms" : ""));
 
-                failuresInARow = result.Error is null ? 0 : failuresInARow + 1;
-                if (failuresInARow >= MaxConsecutiveFailures)
+                if (result.Error is not null)
                 {
-                    stopped = $"Stopped after {MaxConsecutiveFailures} model failures in a row (last: {result.Error}); the model or OpenRouter looks unavailable.";
-                    break;
+                    streak.Add(result);
+                    if (streak.Count >= MaxConsecutiveFailures)
+                    {
+                        stopped = $"Stopped after {MaxConsecutiveFailures} model failures in a row (last: {result.Error}); the model or "
+                            + $"OpenRouter looks unavailable. Those {streak.Count} answers were not saved and will be asked again.";
+                        break;
+                    }
+
+                    continue;
                 }
+
+                foreach (var held in streak.Append(result))
+                {
+                    AnswerRunFiles.AppendResult(writer, held);
+                    results.Add(held);
+                }
+
+                streak.Clear();
             }
         }
 
@@ -222,6 +246,7 @@ public static class AnswerEvalCommand
                 + (complete ? "" : " (incomplete)"));
         }
 
+        output.WriteLine($"Failed answers recorded: {results.Count(r => r.Error is not null)} of {results.Count}.");
         output.WriteLine(Invariant($"Total cost of the run: ${results.Sum(r => r.CostUsd ?? 0m):0.0000} for {results.Count} answers."));
         output.WriteLine($"Wrote {settingsPath} and {resultsPath}.");
         return new RunReport(metrics, complete, results.Count, plan.Count);

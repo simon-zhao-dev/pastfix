@@ -174,25 +174,30 @@ public sealed class AnswerEvalCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task A_failed_answer_is_recorded_and_the_run_goes_on()
+    public async Task Failures_followed_by_a_success_are_kept_as_measured_outcomes()
     {
-        var report = await Run(FailingOn(1, 2));
+        var output = new StringWriter();
+
+        var report = await Run(FailingOn(1, 2), output);
 
         var results = AnswerRunFiles.ReadResults(ResultsPath);
         Assert.Equal(161, results.Count);
         Assert.True(report.Complete);
         Assert.Equal([null, AnswerErrorCodes.ModelUnavailable, AnswerErrorCodes.ModelUnavailable, null], results.Take(4).Select(r => r.Error));
+        Assert.Contains("Failed answers recorded: 2 of 161.", output.ToString());
     }
 
     [Fact]
-    public async Task Three_failures_in_a_row_stop_the_run_for_a_resume()
+    public async Task Three_failures_in_a_row_stop_the_run_and_are_not_saved()
     {
         var output = new StringWriter();
 
         var report = await Run(FailingOn(4, 5, 6), output);
 
         Assert.False(report.Complete);
-        Assert.Equal(7, AnswerRunFiles.ReadResults(ResultsPath).Count);
+        var results = AnswerRunFiles.ReadResults(ResultsPath);
+        Assert.Equal(4, results.Count);
+        Assert.All(results, r => Assert.Null(r.Error));
         Assert.Contains("3 model failures in a row", output.ToString());
         Assert.Contains("incomplete", output.ToString());
         Assert.Contains("resume", output.ToString());
@@ -210,9 +215,11 @@ public sealed class AnswerEvalCommandTests : IDisposable
         Assert.True(report.Complete);
         var lines = File.ReadAllLines(ResultsPath);
         Assert.Equal(161, lines.Length);
-        Assert.Equal(saved, lines.Take(7));
+        Assert.Equal(4, saved.Length);
+        Assert.Equal(saved, lines.Take(4));
         var results = AnswerRunFiles.ReadResults(ResultsPath);
-        Assert.Equal(results.Skip(7).Count(r => r.SourcesSent.Count > 0), chat.Calls);
+        Assert.All(results, r => Assert.Null(r.Error));
+        Assert.Equal(results.Skip(4).Count(r => r.SourcesSent.Count > 0), chat.Calls);
         Assert.Equal(AnswerEvalRunner.Plan(Setup.Value.Questions).Select(p => (p.Question.Id, p.Mode)), results.Select(r => (r.QuestionId, r.Mode)));
         Assert.Equal(1, AnswerRunFiles.ReadSettings(Path.Combine(RunFolder, AnswerRunFiles.SettingsFile)).Resumes);
     }
@@ -234,7 +241,7 @@ public sealed class AnswerEvalCommandTests : IDisposable
     [Fact]
     public async Task A_line_cut_off_mid_write_stops_the_resume_instead_of_guessing()
     {
-        await Run(FailingOn(0, 1, 2));
+        await Run(FailingOn(3, 4, 5));
         File.AppendAllText(ResultsPath, "{\"questionId\":\"original-04\",\"cli");
 
         var error = await Assert.ThrowsAsync<FormatException>(() => Run(new ScriptedChatClient(Good)));
@@ -254,6 +261,22 @@ public sealed class AnswerEvalCommandTests : IDisposable
         Assert.False(report.Complete);
         Assert.Contains("Cancelled.", output.ToString());
         Assert.Contains("resume", output.ToString());
+    }
+
+    [Fact]
+    public async Task A_model_error_from_cancelling_a_call_is_not_saved()
+    {
+        using var cancel = new CancellationTokenSource();
+        var chat = new CallByCallChatClient(call => call == 2 ? new TeardownChatClient(cancel) : new ScriptedChatClient(Good));
+        var output = new StringWriter();
+
+        var report = await Run(chat, output, cancellationToken: cancel.Token);
+
+        Assert.False(report.Complete);
+        var results = AnswerRunFiles.ReadResults(ResultsPath);
+        Assert.Equal(2, results.Count);
+        Assert.All(results, r => Assert.Null(r.Error));
+        Assert.Contains("Cancelled.", output.ToString());
     }
 
     [Fact]
@@ -314,7 +337,7 @@ public sealed class AnswerEvalCommandTests : IDisposable
 }
 
 /// <summary>A chat client that hands each call to a fresh scripted client of its own, so calls can differ.</summary>
-internal sealed class CallByCallChatClient(Func<int, ScriptedChatClient> clientFor) : IChatClient
+internal sealed class CallByCallChatClient(Func<int, IChatClient> clientFor) : IChatClient
 {
     public int Calls { get; private set; }
 
@@ -325,6 +348,29 @@ internal sealed class CallByCallChatClient(Func<int, ScriptedChatClient> clientF
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
         clientFor(Calls++).GetResponseAsync(messages, options, cancellationToken);
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public void Dispose()
+    {
+    }
+}
+
+/// <summary>Stands in for Ctrl+C during a call: cancels the run, then fails the way a torn-down HTTP stream does.</summary>
+internal sealed class TeardownChatClient(CancellationTokenSource cancel) : IChatClient
+{
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await cancel.CancelAsync();
+        yield return new ChatResponseUpdate(ChatRole.Assistant, "Partial");
+        throw new ChatModelException("OpenRouter's connection dropped before the answer was finished.");
+    }
+
+    public Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
