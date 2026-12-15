@@ -36,15 +36,50 @@ export function toSegments(text: string, citedIds: ReadonlySet<string>, sources:
  */
 function collapseRepeats(segments: Segment[]): Segment[] {
   const shown = new Set<string>();
-  return segments.filter((segment) => {
-    if (segment.kind === 'text') {
-      if (/\n[ \t]*\n/.test(segment.text)) {
-        shown.clear();
+  const out: Segment[] = [];
+  let dropped = false;
+  for (const segment of segments) {
+    if (segment.kind === 'citation') {
+      if (shown.has(segment.id)) {
+        dropped = true;
+      } else {
+        shown.add(segment.id);
+        dropped = false;
+        out.push(segment);
       }
-      return true;
+      continue;
     }
-    return !shown.has(segment.id) && !!shown.add(segment.id);
-  });
+    if (/\n[ \t]*\n/.test(segment.text)) {
+      shown.clear();
+    }
+    out.push(dropped ? mendAfterDrop(out, segment.text) : segment);
+    dropped = false;
+  }
+  if (dropped && out[out.length - 1]?.kind === 'text') {
+    out.push(mendAfterDrop(out, ''));
+  }
+  return out;
+}
+
+/**
+ * Joins the text before a dropped chip and the text after it. The gap is closed only here: a space before a line
+ * break, end of text or . , ; : goes, and two spaces become one. Returns the (merged) text segment.
+ */
+function mendAfterDrop(out: Segment[], next: string): Segment {
+  const prev = out[out.length - 1];
+  if (prev?.kind !== 'text') {
+    return { kind: 'text', text: next };
+  }
+  out.pop();
+  let before = prev.text;
+  let after = next;
+  if (/^[ \t]*(?:[.,;:]|\r?\n|$)/.test(after)) {
+    before = before.replace(/[ \t]+$/, '');
+    after = after.replace(/^[ \t]+/, '');
+  } else if (/[ \t]$/.test(before)) {
+    after = after.replace(/^[ \t]+/, '');
+  }
+  return { kind: 'text', text: before + after };
 }
 
 function pushText(segments: Segment[], text: string): void {

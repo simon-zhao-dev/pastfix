@@ -100,6 +100,26 @@ describe('CitationPanel', () => {
   });
 });
 
+describe('CitationPanel Escape focus', () => {
+  it('asks to restore focus when focus is on nothing, but not when it is on a control outside', async () => {
+    const { fixture, http } = panel('acme', ticket);
+    http.expectOne('/api/clients/acme/tickets/DC-1042').flush(ticketBody);
+    await fixture.whenStable();
+    const closed: boolean[] = [];
+    fixture.componentInstance.closed.subscribe((restore) => closed.push(restore));
+    // Clicking plain text in the panel moves focus to the body.
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    outside.remove();
+    expect(closed).toEqual([true, false]);
+  });
+});
+
 describe('CitationPanel in the chat page', () => {
   beforeEach(() => localStorage.clear());
 

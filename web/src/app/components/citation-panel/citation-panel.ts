@@ -21,8 +21,9 @@ export class CitationPanel {
   readonly clientId = input.required<string>();
   readonly source = input.required<SourceRef>();
   /**
-   * Emits whether focus should go back to the opener. Close always does; Esc does only when focus was inside the
-   * panel, so Esc while typing in the composer closes the panel without pulling the user out of the textarea.
+   * Emits whether focus should go back to the opener. Close always does; Esc does when focus was inside the
+   * panel or on nothing (the body, after a click on plain text), but not when it was on another control, so Esc
+   * while typing in the composer closes the panel without pulling the user out of the textarea.
    */
   readonly closed = output<boolean>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -70,7 +71,9 @@ export class CitationPanel {
     if (key.defaultPrevented || key.isComposing) {
       return;
     }
-    this.closed.emit(this.host.nativeElement.contains(document.activeElement));
+    const active = document.activeElement;
+    const onNothing = !active || active === document.body || active === document.documentElement;
+    this.closed.emit(onNothing || this.host.nativeElement.contains(active));
   }
 
   constructor() {

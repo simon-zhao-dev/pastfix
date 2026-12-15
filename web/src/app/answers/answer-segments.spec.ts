@@ -97,3 +97,27 @@ describe('toSegments repeated chips', () => {
     expect(chips('a [rb#quick]\n\nb [rb#quick]')).toBe(2);
   });
 });
+
+describe('toSegments spacing after a dropped repeat chip', () => {
+  const texts = (text: string) =>
+    toSegments(text, cited, sources)
+      .filter((s) => s.kind === 'text')
+      .map((s) => (s as { text: string }).text);
+
+  it('closes the gap before punctuation', () => {
+    expect(texts('Restart it [rb#quick]. Then sign in [rb#quick].')).toEqual(['Restart it ', '. Then sign in.']);
+    expect(texts('a [rb#quick] b [rb#quick]; c [rb#quick]: d')).toEqual(['a ', ' b; c: d']);
+  });
+
+  it('does not leave a double space', () => {
+    expect(texts('a [rb#quick] b [rb#quick] c')).toEqual(['a ', ' b c']);
+  });
+
+  it('drops the space before a line break when the chip ended the line', () => {
+    expect(texts('1. a [rb#quick]\n2. b [rb#quick]\n3. c [rb#quick]')).toEqual(['1. a ', '\n2. b\n3. c']);
+  });
+
+  it('leaves spacing around kept chips and other text alone', () => {
+    expect(texts('a  b [rb#quick] c  d')).toEqual(['a  b ', ' c  d']);
+  });
+});
