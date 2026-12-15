@@ -8,7 +8,7 @@ using PastFix.Storage;
 namespace PastFix.Api;
 
 /// <summary>
-/// Builds the one <see cref="KnowledgeBase"/> the API serves, from Postgres, before the first request. Any setting,
+/// Builds the knowledge bases (<see cref="SearchModes"/>) the API serves, from Postgres, before the first request. Any setting,
 /// database or data problem stops startup with a message that says what to do, instead of failing requests later.
 /// </summary>
 public static class KnowledgeBaseStartup
@@ -19,13 +19,13 @@ public static class KnowledgeBaseStartup
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
     /// <summary>
-    /// Registers the knowledge base and search status, which <see cref="InitializeAsync"/> fills in before the app
+    /// Registers the knowledge bases and search status, which <see cref="InitializeAsync"/> fills in before the app
     /// runs, and the query embedder that hybrid mode uses. Tests replace <see cref="IQueryEmbedder"/>.
     /// </summary>
     public static IServiceCollection AddKnowledgeBase(this IServiceCollection services)
     {
         services.AddSingleton<Holder>();
-        services.AddSingleton(sp => sp.GetRequiredService<Holder>().KnowledgeBase
+        services.AddSingleton(sp => sp.GetRequiredService<Holder>().Modes
             ?? throw new InvalidOperationException("The knowledge base was used before it was loaded."));
         services.AddSingleton(sp => sp.GetRequiredService<Holder>().Status
             ?? throw new InvalidOperationException("The search status was used before the knowledge base was loaded."));
@@ -93,11 +93,13 @@ public static class KnowledgeBaseStartup
             // Only the configured model's vectors are read; keyword mode reads none.
             var rows = await KnowledgeStore.ReadAsync(dataSource, hybrid?.Model, cancellationToken);
             var holder = app.Services.GetRequiredService<Holder>();
-            holder.KnowledgeBase = KnowledgeBase.Build(rows, hybrid);
+            // Keyword is always built (it ignores vectors), so it works while the embedding service is down.
+            var keyword = KnowledgeBase.Build(rows);
+            holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
             holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
             app.Logger.LogInformation(
-                "Serving {Count} clients from the {Where}, {Mode} search{Model}.",
-                holder.KnowledgeBase.Clients.Count, where, mode.ToString().ToLowerInvariant(),
+                "Serving {Count} clients from the {Where}, {Mode} search by default{Model}.",
+                keyword.Clients.Count, where, mode.ToString().ToLowerInvariant(),
                 hybrid is null ? "" : $" with {hybrid.Model.Name}");
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
@@ -128,7 +130,7 @@ public static class KnowledgeBaseStartup
 
     private sealed class Holder
     {
-        public KnowledgeBase? KnowledgeBase { get; set; }
+        public SearchModes? Modes { get; set; }
 
         public SearchStatus? Status { get; set; }
     }

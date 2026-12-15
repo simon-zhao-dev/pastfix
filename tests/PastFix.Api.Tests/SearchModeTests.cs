@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using PastFix.Core;
 using PastFix.Core.Search;
+using PastFix.TestSupport;
 using PastFix.Embeddings;
 
 namespace PastFix.Api.Tests;
@@ -32,7 +34,8 @@ public class SearchModeTests
 
         var health = await factory.CreateClient().GetFromJsonAsync<HealthResponse>("/api/health");
 
-        Assert.Equal(new HealthResponse("ok", 5, "keyword", EmbeddingModel: null), health);
+        Assert.Equal(("ok", 5, "keyword", (string?)null), (health!.Status, health.Clients, health.SearchMode, health.EmbeddingModel));
+        Assert.Equal(["keyword"], health.SearchModes);
     }
 
     [Fact]
@@ -43,7 +46,8 @@ public class SearchModeTests
 
         var health = await factory.CreateClient().GetFromJsonAsync<HealthResponse>("/api/health");
 
-        Assert.Equal(new HealthResponse("ok", 5, "hybrid", "qwen/qwen3-embedding-8b"), health);
+        Assert.Equal(("ok", 5, "hybrid", "qwen/qwen3-embedding-8b"), (health!.Status, health.Clients, health.SearchMode, health.EmbeddingModel));
+        Assert.Equal(["keyword", "hybrid"], health.SearchModes);
     }
 
     [Fact]
@@ -109,6 +113,87 @@ public class SearchModeTests
     }
 
     [Fact]
+    public async Task Hybrid_server_answers_keyword_requests_with_keyword_rankings()
+    {
+        // ?mode=keyword on a hybrid server must rank exactly like the committed keyword snapshot, all questions.
+        await using var factory = ApiFactory.Hybrid();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var snapshot = KeywordRankings.ReadSnapshot();
+        Assert.NotEmpty(snapshot);
+        var viaApi = new List<KeywordRankings.QuestionRanking>();
+        foreach (var q in snapshot)
+        {
+            var path = q.Kind == "ticket" ? "tickets" : "runbooks";
+            var url = $"/api/clients/{q.Client}/{path}/search?mode=keyword&max={KeywordRankings.Depth}&q={Uri.EscapeDataString(q.Question)}";
+            var results = q.Kind == "ticket"
+                ? (await http.GetFromJsonAsync<List<TicketHit>>(url))!.Select(h => new KeywordRankings.RankedResult(h.TicketId, h.Score)).ToList()
+                : (await http.GetFromJsonAsync<List<RunbookHit>>(url))!.Select(h => new KeywordRankings.RankedResult($"{h.RunbookId}#{h.Section}", h.Score)).ToList();
+            viaApi.Add(q with { Results = results });
+        }
+
+        Assert.True(KeywordRankings.SameRankings(snapshot, viaApi));
+    }
+
+    [Fact]
+    public async Task Keyword_requests_work_when_the_embedder_is_down()
+    {
+        await using var factory = new DownEmbedderFactory();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        const string query = "/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing";
+
+        var keyword = await http.GetAsync(query + "&mode=keyword");
+        var hybrid = await http.GetAsync(query + "&mode=hybrid");
+        var byDefault = await http.GetAsync(query);
+
+        Assert.Equal(HttpStatusCode.OK, keyword.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, hybrid.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, byDefault.StatusCode);
+    }
+
+    [Fact]
+    public async Task Hybrid_request_on_a_keyword_server_is_400()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+
+        var response = await factory.CreateClient().GetAsync("/api/clients/dental-clinic/tickets/search?mode=hybrid&q=outlook");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Hybrid search is not enabled on this server.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("semantic")]
+    [InlineData("")]
+    public async Task Unknown_mode_is_400(string mode)
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var tickets = await http.GetAsync($"/api/clients/dental-clinic/tickets/search?mode={mode}&q=outlook");
+        var runbooks = await http.GetAsync($"/api/clients/dental-clinic/runbooks/search?mode={mode}&q=outlook");
+
+        Assert.Equal(HttpStatusCode.BadRequest, tickets.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, runbooks.StatusCode);
+        Assert.Contains("'keyword' or 'hybrid'", await tickets.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Mode_names_are_case_insensitive()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+
+        var response = await factory.CreateClient().GetAsync("/api/clients/dental-clinic/tickets/search?mode=Keyword&q=outlook");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Very_long_query_is_a_bad_request()
     {
         // The limit is the same in both modes. Keyword mode can answer the longest allowed query, so it shows that
@@ -161,6 +246,23 @@ public class SearchModeTests
                 return new EmbeddingGeneratorQueryEmbedder(new OpenRouterEmbeddingGenerator(http, options, model), model.Model);
             }
         }
+    }
+
+    private sealed class DownEmbedderFactory : ApiFactory
+    {
+        protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+        {
+            ["Search:Mode"] = "hybrid",
+            ["OpenRouter:EmbeddingModel"] = HybridModel.Slug
+        };
+
+        protected override IQueryEmbedder QueryEmbedder => new ThrowingEmbedder();
+    }
+
+    private sealed class ThrowingEmbedder : IQueryEmbedder
+    {
+        public Task<float[]> EmbedQueryAsync(string text, CancellationToken cancellationToken) =>
+            throw new SearchUnavailableException("The embedding service is down.");
     }
 
     private sealed class BadGateway : HttpMessageHandler
