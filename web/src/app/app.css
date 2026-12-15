@@ -1,0 +1,22 @@
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.skip-link:focus {
+  top: 0.5rem;
+}
+
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+main:focus {
+  outline: none;
+}

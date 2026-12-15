@@ -1,0 +1,38 @@
+/* Colours are checked for WCAG AA: text on --bg and --surface is at least 4.5:1. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1b1f27; /* 15:1 on --surface */
+  --muted: #4a5261; /* 7.6:1 on --surface */
+  --border: #8a93a3;
+  --accent: #1f4fd8; /* 6.6:1 on --surface */
+  --focus: #1f4fd8;
+  --danger: #a31515; /* 7.5:1 on --surface */
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+}
+
+h1, h2 {
+  line-height: 1.2;
+}
+
+/* Visible focus on every interactive element; never removed. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

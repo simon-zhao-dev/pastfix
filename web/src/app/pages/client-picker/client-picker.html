@@ -1,0 +1,26 @@
+<header>
+  <h1>PastFix</h1>
+  <app-search-mode-toggle />
+</header>
+
+<h2 id="clients-heading">Choose a client</h2>
+@if (session.clients.hasValue()) {
+  <ul aria-labelledby="clients-heading">
+    @for (client of session.clients.value(); track client.id) {
+      <li>
+        <a [routerLink]="['/clients', client.id]">
+          <strong>{{ client.name }}</strong>
+          @if (client.description) {
+            <span>{{ client.description }}</span>
+          }
+        </a>
+      </li>
+    }
+  </ul>
+} @else if (session.clients.error()) {
+  <p role="alert" class="error">
+    The client list could not be loaded. Check that the API is running, then reload the page.
+  </p>
+} @else {
+  <p>Loading clients…</p>
+}
