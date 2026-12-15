@@ -16,7 +16,10 @@ public sealed record AnswerStarted(
     Guid AnswerId, string ClientId, DateTimeOffset CreatedAt, string SearchMode, string ChatModel, int SourcesSent, bool ModelCalled);
 
 /// <summary>What is known when the answer ends. Counts only: the question and the answer text are never recorded.</summary>
-/// <param name="ErrorCode">One of <see cref="AnswerErrorCodes"/> for a failed answer, else null.</param>
+/// <param name="ErrorCode">
+/// One of <see cref="AnswerErrorCodes"/> for a failed answer, else null. (The startup sweep, not this recorder, writes
+/// 'abandoned' on rows it cancels.)
+/// </param>
 public sealed record AnswerFinished(
     DateTimeOffset CompletedAt,
     AnswerStatus Status,

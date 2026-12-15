@@ -26,7 +26,8 @@ public abstract record FilterOutput
 /// <remarks>
 /// It reads one character at a time, so the result never depends on how the text was split into deltas; feeding the
 /// stored raw text through it again gives the same citations. Text from an unmatched <c>[</c> is held until the
-/// bracket closes, a line break arrives, another <c>[</c> starts, or 80 characters pass; then it is released as text.
+/// bracket closes, a line break arrives, another <c>[</c> starts, or 80 characters pass (600 for a bracket that opens
+/// like the refusal marker); then it is released as text.
 /// Only <see cref="FilterOutput.Cited"/> outputs are citations; the UI must create citation links only for IDs that
 /// arrived as citation events. A sent ID inside a plain-text bracket stays as written and is not a citation.
 /// A removed citation leaves the text around it as it was (a doubled space is possible).

@@ -329,7 +329,8 @@ public sealed class AnswerService
         }
         catch (Exception ex)
         {
-            // The answer has been sent; the row stays 'started' until the next startup sweep marks it cancelled with error_code 'abandoned'.
+            // The answer has been sent; the row stays 'started' until the next startup sweep marks it cancelled with
+            // error_code 'abandoned'.
             _logger.LogError(ex, "Could not finish the usage row of answer {AnswerId} ({Status}).", answer.AnswerId, end.Status);
         }
     }
