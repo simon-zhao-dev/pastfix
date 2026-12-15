@@ -70,6 +70,20 @@ public static class UsageStore
         }
     }
 
+    /// <summary>
+    /// Marks rows still 'started' that began before <paramref name="olderThan"/> as 'cancelled', finished at
+    /// <paramref name="now"/>: the process that wrote them died before it could finish them. Counts only; nothing else
+    /// is touched. Returns how many rows were changed (zero is normal).
+    /// </summary>
+    public static async Task<int> CancelAbandonedAsync(
+        NpgsqlDataSource dataSource, DateTimeOffset olderThan, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteAsync(new CommandDefinition(
+            "update answer_usage set status = 'cancelled', completed_at = @now where status = 'started' and created_at < @olderThan",
+            new { olderThan = olderThan.ToUniversalTime(), now = now.ToUniversalTime() }, cancellationToken: cancellationToken));
+    }
+
     /// <summary>Total of the known costs for rows created in [from, to), for one client or, with null, all clients.</summary>
     public static async Task<decimal> SumCostAsync(
         NpgsqlDataSource dataSource, string? clientId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default)

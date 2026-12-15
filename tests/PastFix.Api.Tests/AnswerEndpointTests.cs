@@ -370,6 +370,45 @@ public class AnswerEndpointTests
         }
     }
 
+    [Fact]
+    public async Task An_answer_whose_stream_never_ran_is_finished_as_cancelled()
+    {
+        // The browser left after the usage row was inserted and before the first event: the model is never called.
+        var chat = new ScriptedChatClient(Text("never sent"), Finish("stop"));
+        await using var factory = await StartAsync(chat);
+        factory.CreateClient();
+        var answers = factory.Services.GetRequiredService<AnswerService>();
+        var modes = factory.Services.GetRequiredService<SearchModes>();
+        var prepared = await answers.PrepareAsync(modes.For(null), "keyword", "dental-clinic", OutlookQuestion, CancellationToken.None);
+        Assert.Equal("started", Assert.Single(await UsageRowsAsync(factory)).Status);
+
+        await answers.AbandonAsync(prepared);
+        var late = await answers.StreamAsync(prepared).ToListAsync();
+
+        var row = Assert.Single(await UsageRowsAsync(factory));
+        Assert.Equal("cancelled", row.Status);
+        Assert.NotNull(row.CompletedAt);
+        Assert.Empty(late);
+        Assert.Empty(chat.Calls);
+    }
+
+    [Fact]
+    public async Task Abandoning_after_the_stream_ran_changes_nothing()
+    {
+        var chat = new ScriptedChatClient(Text("Recreate the profile [DC-1042]."), Usage(10, 5, 0.0001m), Finish("stop"));
+        await using var factory = await StartAsync(chat);
+        factory.CreateClient();
+        var answers = factory.Services.GetRequiredService<AnswerService>();
+        var modes = factory.Services.GetRequiredService<SearchModes>();
+        var prepared = await answers.PrepareAsync(modes.For(null), "keyword", "dental-clinic", OutlookQuestion, CancellationToken.None);
+
+        var events = await answers.StreamAsync(prepared).ToListAsync();
+        await answers.AbandonAsync(prepared);
+
+        Assert.IsType<DoneEvent>(events[^1]);
+        Assert.Equal("completed", Assert.Single(await UsageRowsAsync(factory)).Status);
+    }
+
     private static async Task<ApiFactory> StartAsync(ScriptedChatClient chat, TimeProvider? time = null)
     {
         var factory = new ApiFactory { ScriptedChat = chat, Time = time };

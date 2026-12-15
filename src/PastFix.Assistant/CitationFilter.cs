@@ -18,7 +18,8 @@ public abstract record FilterOutput
 /// <c>runbook#section</c> IDs (separated by <c>,</c> or <c>;</c>) is a citation: IDs that were sent for this answer are
 /// kept in canonical form (<c>[dc-1042]</c> becomes <c>[DC-1042]</c>), the rest are removed and counted, and nothing
 /// about them reaches the browser. <c>[NO_ANSWER]</c> is the refusal marker: it sets <see cref="Refused"/> and is
-/// removed. Every other bracket (<c>[Ctrl+Alt+Del]</c>) is ordinary text, except that any ID-shaped token in it that was
+/// removed, and so is a bracket that starts with it and goes on (<c>[NO_ANSWER: no runbook covers this]</c>,
+/// <c>[NO ANSWER]</c>, <c>[no-answer see DC-1042]</c>). Every other bracket (<c>[Ctrl+Alt+Del]</c>) is ordinary text, except that any ID-shaped token in it that was
 /// not sent is removed and counted too, so an unsent ID never reaches the text through a bracket that is not a citation.
 /// IDs outside brackets are left alone: they are not citations.
 /// </summary>
@@ -38,6 +39,8 @@ public sealed class CitationFilter
     private static readonly Regex TicketId = new(@"^[A-Za-z]{2,4}-[0-9]{3,6}$", RegexOptions.Compiled);
     private static readonly Regex TokenRun = new("[A-Za-z0-9#-]+", RegexOptions.Compiled);
     private static readonly Regex Marker = new(RefusalMarker, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // The refusal marker with something after it: "NO_ANSWER: the sources don't say", "NO ANSWER", "no-answer see DC-1042".
+    private static readonly Regex MarkerVariant = new(@"^NO[_\- ]ANSWER\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RunbookId = new(@"^[A-Za-z0-9-]+#[A-Za-z0-9-]+$", RegexOptions.Compiled);
 
     private readonly Dictionary<string, string> _sent = new(StringComparer.OrdinalIgnoreCase);
@@ -191,6 +194,13 @@ public sealed class CitationFilter
         var bracket = _held.ToString();
         _held.Clear();
         var content = bracket[1..^1];
+
+        // A bracket that opens with the marker and goes on ("[NO_ANSWER: the sources don't say]") is the marker, whole.
+        if (MarkerVariant.IsMatch(content.Trim()) && !content.Split(',', ';').Any(t => t.Trim().Equals(RefusalMarker, StringComparison.OrdinalIgnoreCase)))
+        {
+            Refused = true;
+            return;
+        }
 
         var tokens = content.Split(',', ';').Select(t => t.Trim()).ToList();
         if (tokens.RemoveAll(t => t.Equals(RefusalMarker, StringComparison.OrdinalIgnoreCase)) > 0)

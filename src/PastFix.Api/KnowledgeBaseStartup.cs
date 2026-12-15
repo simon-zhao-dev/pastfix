@@ -16,6 +16,12 @@ public static class KnowledgeBaseStartup
     /// <summary>When true (Development), the data folder is loaded into the database first, as the load command does.</summary>
     public const string LoadDataFolderSetting = "Database:LoadDataFolderOnStartup";
 
+    /// <summary>
+    /// How old a usage row still 'started' must be before startup calls it abandoned. Well above the 60 second total
+    /// timeout of an answer, so another running instance's answer is never touched.
+    /// </summary>
+    public static readonly TimeSpan AbandonedAnswerAge = TimeSpan.FromMinutes(10);
+
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
     /// <summary>
@@ -87,6 +93,14 @@ public static class KnowledgeBaseStartup
                 await SchemaMigrator.MigrateAsync(dataSource, cancellationToken);
                 await DataLoader.ReplaceAllAsync(dataSource, clients, cancellationToken);
                 app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
+            }
+
+            // Answers whose process died leave 'started' rows; close the old ones (the tables exist by now).
+            var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+            var swept = await UsageStore.CancelAbandonedAsync(dataSource, now - AbandonedAnswerAge, now, cancellationToken);
+            if (swept > 0)
+            {
+                app.Logger.LogWarning("Marked {Count} usage rows left 'started' by an earlier run as cancelled.", swept);
             }
 
             // Only the configured model's vectors are read; keyword mode reads none.

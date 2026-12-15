@@ -20,7 +20,8 @@ public sealed partial class KnowledgeBase
     {
         var client = GetClient(clientId);
 
-        // Both searches run at once, so hybrid mode waits for one embedding call, not two.
+        // Both searches run at once. In hybrid mode each index embeds the question itself, so that is two embedding
+        // calls, made in parallel: the wait is about one call's time, but two calls are made.
         var runbookSearch = client.RunbookIndex.SearchAsync(question, limits.Runbooks, cancellationToken);
         var ticketSearch = client.TicketIndex.SearchAsync(question, limits.Tickets, cancellationToken);
         await Task.WhenAll(runbookSearch, ticketSearch);
@@ -46,6 +47,9 @@ public sealed partial class KnowledgeBase
             Add(Source.From(result.Item));
         }
 
+        // The cap counts distinct IDs named in the question, before the ones already ranked are skipped by Add. So an ID
+        // that is also a ranked result still uses one of the ExactTickets slots and adds nothing new. That only keeps
+        // the number of extra sources at or below the cap, and the limits are part of the frozen evaluation.
         var named = TicketIdPattern().Matches(question)
             .Select(m => client.Tickets.FirstOrDefault(
                 t => string.Equals(t.TicketId, m.Value, StringComparison.OrdinalIgnoreCase)))

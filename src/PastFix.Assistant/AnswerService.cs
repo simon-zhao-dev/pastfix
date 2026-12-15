@@ -18,7 +18,13 @@ public sealed record PreparedAnswer(
     string SearchMode,
     IReadOnlyList<Source> Sources,
     IReadOnlyList<ChatMessage> Messages,
-    long Started);
+    long Started)
+{
+    // Whoever flips this first owns finishing the usage row: the stream, or AbandonAsync when it never ran.
+    private int _claimed;
+
+    internal bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
+}
 
 /// <summary>Thrown before an answer starts when it can't be given at all (no key, or usage can't be recorded): a 503.</summary>
 public sealed class AnswersUnavailableException(string message, Exception? innerException = null)
@@ -115,6 +121,12 @@ public sealed class AnswerService
     public async IAsyncEnumerable<AnswerEvent> StreamAsync(
         PreparedAnswer answer, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (!answer.TryClaim())
+        {
+            // Already abandoned: its usage row is finished and nobody is listening.
+            yield break;
+        }
+
         var outcome = new Outcome(answer.Started, _time);
         IAsyncEnumerator<GatewayUpdate>? updates = null;
         try
@@ -150,6 +162,23 @@ public sealed class AnswerService
 
             await FinishAsync(answer, outcome, cancellationToken.IsCancellationRequested);
         }
+    }
+
+    /// <summary>
+    /// Finishes the usage row as cancelled when a prepared answer's stream never ran, for instance because the browser
+    /// went away between <see cref="PrepareAsync"/> and the first event. The model was not called. Does nothing once
+    /// <see cref="StreamAsync"/> has started (it finishes the row itself), and a later <see cref="StreamAsync"/> yields nothing.
+    /// </summary>
+    public async Task AbandonAsync(PreparedAnswer answer)
+    {
+        if (!answer.TryClaim())
+        {
+            return;
+        }
+
+        var outcome = new Outcome(answer.Started, _time);
+        outcome.Cancel();
+        await FinishAsync(answer, outcome, cancelled: true);
     }
 
     // The sources event and the start of the model call. Like NextAsync, it turns any exception into the last event.

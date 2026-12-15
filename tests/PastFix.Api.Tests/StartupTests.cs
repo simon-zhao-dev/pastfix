@@ -45,6 +45,48 @@ public class StartupTests
         Assert.DoesNotContain("Password", Messages(ex));
     }
 
+    [Fact]
+    public async Task Startup_cancels_usage_rows_left_started_for_over_ten_minutes_and_only_those()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var old = Guid.NewGuid();
+        var recent = Guid.NewGuid();
+        var done = Guid.NewGuid();
+        await using (var dataSource = Database.CreateDataSource(factory.ConnectionString))
+        {
+            await UsageStore.StartAsync(dataSource, Start(old, now.AddMinutes(-11)));
+            await UsageStore.StartAsync(dataSource, Start(recent, now.AddMinutes(-9)));
+            await UsageStore.StartAsync(dataSource, Start(done, now.AddMinutes(-30)));
+            await UsageStore.FinishAsync(dataSource, done, new AnswerUsageEnd(
+                now.AddMinutes(-29), "failed", null, null, null, null, null, null, null, null, null, null, null, 5, "internal"));
+        }
+
+        factory.CreateClient();
+
+        var rows = (await AnswerRequests.UsageRowsAsync(factory)).ToDictionary(r => r.Id);
+        Assert.Equal("cancelled", rows[old].Status);
+        Assert.NotNull(rows[old].CompletedAt);
+        Assert.Equal("started", rows[recent].Status);
+        Assert.Null(rows[recent].CompletedAt);
+        Assert.Equal("failed", rows[done].Status);
+    }
+
+    [Fact]
+    public async Task Startup_with_no_abandoned_rows_still_succeeds()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+
+        using var response = await factory.CreateClient().GetAsync("/api/health");
+
+        Assert.True(response.IsSuccessStatusCode);
+    }
+
+    private static AnswerUsageStart Start(Guid id, DateTimeOffset at) =>
+        new(id, "dental-clinic", at, "keyword", "mistralai/mistral-small-3.2-24b-instruct", 8, true);
+
     private static string Messages(Exception ex) =>
         string.Join(" | ", Enumerable.Repeat(ex, 1).Concat(Inner(ex)).Select(e => e.Message));
 

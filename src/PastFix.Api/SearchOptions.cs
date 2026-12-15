@@ -41,6 +41,34 @@ public sealed class SearchModes(SearchMode defaultMode, KnowledgeBase keyword, K
     /// <summary>What a request without a mode uses: Search:Mode.</summary>
     public SearchMode Default { get; } = defaultMode;
 
+    /// <summary>
+    /// Reads a request's <c>mode</c>. Absent (null) means the server's default. Otherwise exactly "keyword" or
+    /// "hybrid" in any letter case: no padding, no lists, no numbers. Search and answer routes share this one rule.
+    /// </summary>
+    /// <returns>False when the value is not a mode name.</returns>
+    public static bool TryParseRequested(string? mode, out SearchMode? requested)
+    {
+        requested = null;
+        if (mode is null)
+        {
+            return true;
+        }
+
+        if (string.Equals(mode, "keyword", StringComparison.OrdinalIgnoreCase))
+        {
+            requested = SearchMode.Keyword;
+            return true;
+        }
+
+        if (string.Equals(mode, "hybrid", StringComparison.OrdinalIgnoreCase))
+        {
+            requested = SearchMode.Hybrid;
+            return true;
+        }
+
+        return false;
+    }
+
     public IReadOnlyList<SearchMode> Available { get; } =
         hybrid is null ? [SearchMode.Keyword] : [SearchMode.Keyword, SearchMode.Hybrid];
 

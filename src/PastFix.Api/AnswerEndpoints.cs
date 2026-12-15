@@ -104,6 +104,9 @@ public static class AnswerEndpoints
             var mode = (requested ?? modes.Default).ToString().ToLowerInvariant();
             var prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
 
+            // If the browser leaves before the stream runs, the stream's own cleanup never happens; this does it.
+            http.Response.OnCompleted(() => answers.AbandonAsync(prepared));
+
             // 6 and 7. The stream, which always ends with done or error and finishes the usage row.
             return TypedResults.ServerSentEvents(Items(answers.StreamAsync(prepared, http.RequestAborted)));
         })
@@ -141,29 +144,10 @@ public static class AnswerEndpoints
         : null;
 
     // Absent means the server's default. Only the two names count, so "1" or "keyword,hybrid" is not a mode.
-    private static IResult? BadMode(string? mode, out SearchMode? requested)
-    {
-        requested = null;
-        if (mode is null)
-        {
-            return null;
-        }
-
-        if (string.Equals(mode, "keyword", StringComparison.OrdinalIgnoreCase))
-        {
-            requested = SearchMode.Keyword;
-        }
-        else if (string.Equals(mode, "hybrid", StringComparison.OrdinalIgnoreCase))
-        {
-            requested = SearchMode.Hybrid;
-        }
-        else
-        {
-            return Problem($"The field 'mode' is '{mode}'. Use 'keyword' or 'hybrid', or leave it out for the server's default.");
-        }
-
-        return null;
-    }
+    private static IResult? BadMode(string? mode, out SearchMode? requested) =>
+        SearchModes.TryParseRequested(mode, out requested)
+            ? null
+            : Problem($"The field 'mode' is '{mode}'. Use 'keyword' or 'hybrid', or leave it out for the server's default.");
 
     private static IResult Problem(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest);

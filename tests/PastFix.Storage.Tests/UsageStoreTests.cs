@@ -167,4 +167,26 @@ public class UsageStoreTests : IAsyncLifetime
             return await connection.ExecuteScalarAsync<long>($"select count(*) from {table}");
         }
     }
+
+    [Fact]
+    public async Task CancelAbandoned_closes_only_old_started_rows_and_reports_how_many()
+    {
+        var old = Start(at: Noon.AddMinutes(-11));
+        var recent = Start(at: Noon.AddMinutes(-9));
+        await UsageStore.StartAsync(_db, old);
+        await UsageStore.StartAsync(_db, recent);
+
+        var first = await UsageStore.CancelAbandonedAsync(_db, Noon.AddMinutes(-10), Noon);
+        var second = await UsageStore.CancelAbandonedAsync(_db, Noon.AddMinutes(-10), Noon);
+
+        Assert.Equal((1, 0), (first, second));
+        await using var connection = await _db.OpenConnectionAsync();
+        var rows = (await connection.QueryAsync("select id, status, completed_at, cost_usd, input_tokens from answer_usage"))
+            .ToDictionary(r => (Guid)r.id);
+        Assert.Equal("cancelled", rows[old.Id].status);
+        Assert.Equal(Noon, new DateTimeOffset((DateTime)rows[old.Id].completed_at));
+        Assert.Null(rows[old.Id].cost_usd);
+        Assert.Equal("started", rows[recent.Id].status);
+        Assert.Null(rows[recent.Id].completed_at);
+    }
 }

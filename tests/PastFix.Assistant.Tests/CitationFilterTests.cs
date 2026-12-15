@@ -230,6 +230,50 @@ public class CitationFilterTests
         Assert.Equal(0, filter.DroppedCount);
     }
 
+    [Theory]
+    [InlineData("[NO_ANSWER: the sources don't say]")]
+    [InlineData("[NO_ANSWER see DC-1042]")]
+    [InlineData("[NO ANSWER]")]
+    [InlineData("[NO-ANSWER]")]
+    [InlineData("[ no_answer ]")]
+    [InlineData("[No Answer - nothing here]")]
+    public void NO_ANSWER_variants_set_Refused_and_are_removed(string marker)
+    {
+        var (text, filter, cited) = Run("Before " + marker + " after.");
+        Assert.True(filter.Refused);
+        Assert.Equal("Before  after.", text);
+        Assert.Empty(cited);
+    }
+
+    [Theory]
+    [InlineData("[NO_ANSWER: the sources don't say]")]
+    [InlineData("[NO_ANSWER see DC-1042]")]
+    [InlineData("[NO ANSWER]")]
+    [InlineData("[NO-ANSWER]")]
+    public void NO_ANSWER_variants_work_split_at_any_point(string marker)
+    {
+        var whole = "Before " + marker + " after.";
+        for (var cut = 1; cut < whole.Length; cut++)
+        {
+            var (text, filter, _) = Run(whole[..cut], whole[cut..]);
+            Assert.True(filter.Refused, $"cut at {cut}");
+            Assert.Equal("Before  after.", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("[NO_ANSWERS]")]
+    [InlineData("[NOT ANSWER]")]
+    [InlineData("[NO ANSWERING]")]
+    [InlineData("[NO  ANSWER]")]
+    [InlineData("[Ctrl+NO_ANSWER]")]
+    public void Brackets_that_only_look_like_the_marker_stay_text(string input)
+    {
+        var (text, filter, _) = Run(input);
+        Assert.False(filter.Refused);
+        Assert.Equal(input, text);
+    }
+
     [Fact]
     public void NO_ANSWER_is_recognized_when_split_across_deltas()
     {

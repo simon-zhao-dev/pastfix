@@ -168,6 +168,12 @@ public class SearchModeTests
     [Theory]
     [InlineData("semantic")]
     [InlineData("")]
+    [InlineData("keyword,hybrid")]
+    [InlineData("%20hybrid")]
+    [InlineData("keyword%20")]
+    [InlineData("1")]
+    [InlineData("0")]
+    [InlineData("Keyword,Hybrid")]
     public async Task Unknown_mode_is_400(string mode)
     {
         await using var factory = new ApiFactory();
@@ -180,6 +186,32 @@ public class SearchModeTests
         Assert.Equal(HttpStatusCode.BadRequest, tickets.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, runbooks.StatusCode);
         Assert.Contains("'keyword' or 'hybrid'", await tickets.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("keyword")]
+    [InlineData("KEYWORD")]
+    public async Task Both_search_routes_accept_the_keyword_name(string mode)
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/clients/dental-clinic/tickets/search?mode={mode}&q=outlook")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/clients/dental-clinic/runbooks/search?mode={mode}&q=outlook")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_hybrid_name_is_accepted_on_the_search_routes_and_reaches_the_mode_check()
+    {
+        // On a keyword server a valid "hybrid" gets the "not enabled" 400, not the "use keyword or hybrid" one.
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+
+        var response = await factory.CreateClient().GetAsync("/api/clients/dental-clinic/tickets/search?mode=Hybrid&q=outlook");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Hybrid search is not enabled", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

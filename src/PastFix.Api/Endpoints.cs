@@ -55,22 +55,10 @@ public static class Endpoints
     private static string Name(SearchMode mode) => mode.ToString().ToLowerInvariant();
 
     // Null when the mode is absent or one of the two names; absent means the server's default.
-    private static IResult? BadMode(string? mode, out SearchMode? requested)
-    {
-        requested = null;
-        if (mode is null)
-        {
-            return null;
-        }
-
-        if (Enum.TryParse<SearchMode>(mode, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed) && !int.TryParse(mode, out _))
-        {
-            requested = parsed;
-            return null;
-        }
-
-        return Problem($"The query parameter 'mode' is '{mode}'. Use 'keyword' or 'hybrid'.");
-    }
+    private static IResult? BadMode(string? mode, out SearchMode? requested) =>
+        SearchModes.TryParseRequested(mode, out requested)
+            ? null
+            : Problem($"The query parameter 'mode' is '{mode}'. Use 'keyword' or 'hybrid'.");
 
     private static IResult Problem(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest);
