@@ -1,5 +1,6 @@
 import { httpResource } from '@angular/common/http';
 import { computed, Injectable, signal } from '@angular/core';
+import { apiUrl } from '../api/api-url';
 import type { ClientInfo, HealthResponse, SearchMode } from '../api/api-client';
 
 export const SEARCH_MODE_KEY = 'pastfix.searchMode';
@@ -13,8 +14,8 @@ const MODES: readonly SearchMode[] = ['keyword', 'hybrid'];
  */
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
-  readonly clients = httpResource<ClientInfo[]>(() => '/api/clients');
-  readonly health = httpResource<HealthResponse>(() => '/api/health');
+  readonly clients = httpResource<ClientInfo[]>(() => apiUrl('/api/clients'));
+  readonly health = httpResource<HealthResponse>(() => apiUrl('/api/health'));
 
   private readonly stored = signal<SearchMode | null>(readStoredMode());
 

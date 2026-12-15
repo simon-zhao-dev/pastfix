@@ -14,3 +14,5 @@ export type ClientInfo = Schemas['ClientInfo'];
 export type HealthResponse = Schemas['HealthResponse'];
 export type SearchMode = HealthResponse['searchMode'];
 export type AnswerEvent = Schemas['AnswerEvent'];
+export type SourceRef = Schemas['SourceRef'];
+export type UsageEvent = Schemas['AnswerEventUsageEvent'];

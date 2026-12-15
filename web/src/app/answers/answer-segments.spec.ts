@@ -1,0 +1,53 @@
+import type { SourceRef } from '../api/api-client';
+import { refusalSentence, tidyText, toSegments } from './answer-segments';
+
+const ticket: SourceRef = { id: 'DC-1042', kind: 'ticket', title: 'Sync', ticketId: 'DC-1042' };
+const runbook: SourceRef = { id: 'rb#quick', kind: 'runbook', title: 'Outlook', section: 'Quick', runbookId: 'rb' };
+const sources = [ticket, runbook];
+const cited = new Set(['DC-1042', 'rb#quick']);
+
+describe('toSegments', () => {
+  it('keeps text and citations in order', () => {
+    expect(toSegments('Reset it [DC-1042] then retry.', cited, sources)).toEqual([
+      { kind: 'text', text: 'Reset it ' },
+      { kind: 'citation', id: 'DC-1042', source: ticket },
+      { kind: 'text', text: ' then retry.' },
+    ]);
+  });
+
+  it('handles adjacent citations and citations at the start and end', () => {
+    const segments = toSegments('[DC-1042][rb#quick] mid [DC-1042]', cited, sources);
+    expect(segments.map((s) => s.kind)).toEqual(['citation', 'citation', 'text', 'citation']);
+  });
+
+  it('leaves a trailing open bracket as text', () => {
+    expect(toSegments('See [DC-10', cited, sources)).toEqual([{ kind: 'text', text: 'See [DC-10' }]);
+  });
+
+  it('draws a chip only for an ID that was cited AND is a source', () => {
+    expect(toSegments('a [DC-1042]', new Set(), sources)).toEqual([{ kind: 'text', text: 'a [DC-1042]' }]);
+    expect(toSegments('a [DC-9999]', new Set(['DC-9999']), sources)).toEqual([{ kind: 'text', text: 'a [DC-9999]' }]);
+    expect(toSegments('a [note] b', cited, sources)).toEqual([{ kind: 'text', text: 'a [note] b' }]);
+  });
+
+  it('never turns markup into anything but text', () => {
+    expect(toSegments('<img src=x onerror=1> [DC-1042]', cited, sources)[0]).toEqual({
+      kind: 'text',
+      text: '<img src=x onerror=1> ',
+    });
+  });
+
+  it('closes the gap a removed citation left before punctuation', () => {
+    expect(toSegments('Fix it .', cited, sources)).toEqual([{ kind: 'text', text: 'Fix it.' }]);
+  });
+});
+
+describe('display tidying', () => {
+  it('collapses spaces before . and ,', () => {
+    expect(tidyText('Fix it , then go .')).toBe('Fix it, then go.');
+  });
+
+  it('trims a refusal sentence', () => {
+    expect(refusalSentence('  The runbooks do not cover this .')).toBe('The runbooks do not cover this.');
+  });
+});

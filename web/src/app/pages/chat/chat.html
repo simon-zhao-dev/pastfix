@@ -1,0 +1,16 @@
+<p><a routerLink="/">All clients</a></p>
+<h1>{{ name() }}</h1>
+<app-search-mode-toggle />
+
+@for (turn of chat.turns(); track turn.id) {
+  <app-answer-view [turn]="turn" [clientName]="name()" (cite)="chat.openSource.set($event)" />
+}
+
+<div class="visually-hidden" aria-live="polite" role="status">{{ announcement() }}</div>
+
+<app-composer
+  [unavailableReason]="unavailable()"
+  [streaming]="chat.isStreaming()"
+  (send)="chat.ask($event)"
+  (stop)="chat.stop()"
+/>

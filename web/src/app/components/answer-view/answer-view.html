@@ -1,0 +1,45 @@
+<article class="turn">
+  <p class="question">{{ turn().question }}</p>
+
+  @switch (turn().status) {
+    @case ('refused') {
+      <div class="refusal">
+        <p><strong>The sources for {{ clientName() }} don't answer this.</strong></p>
+        @if (refusal()) {
+          <p class="text">{{ refusal() }}</p>
+        }
+        <p class="searched">Sources searched:</p>
+        <app-source-list [sources]="turn().sources" />
+      </div>
+    }
+    @default {
+      <p class="text">
+        @for (segment of segments(); track $index) {
+          @if (segment.kind === 'citation') {
+            <button type="button" class="cite" [attr.aria-label]="ariaLabel(segment.source)" (click)="cite.emit(segment.source)">
+              {{ label(segment.source) }}
+            </button>
+          } @else {
+            <span>{{ segment.text }}</span>
+          }
+        }
+      </p>
+      @if (turn().status === 'streaming' && !turn().text) {
+        <p class="status">Searching the sources...</p>
+      }
+      @if (turn().status === 'cancelled') {
+        <p class="status">Stopped.</p>
+      }
+      @if (turn().status === 'error') {
+        <p class="error" role="alert">{{ turn().errorMessage }}</p>
+      }
+      @if (turn().truncated) {
+        <p class="status">The answer was cut off at the length limit.</p>
+      }
+      @if (turn().sources.length > 0) {
+        <p class="searched">Sources sent to the model:</p>
+        <app-source-list [sources]="turn().sources" [cited]="turn().citations" />
+      }
+    }
+  }
+</article>
