@@ -10,7 +10,12 @@ const runbook: SourceRef = {
   section: 'Quick checks',
   runbookId: 'outlook-sync',
 };
-const ticket: SourceRef = { id: 'DC-1042', kind: 'ticket', title: 'Mailbox stuck syncing', ticketId: 'DC-1042' };
+const ticket: SourceRef = {
+  id: 'DC-1042',
+  kind: 'ticket',
+  title: 'Mailbox stuck syncing',
+  ticketId: 'DC-1042',
+};
 
 function turn(change: Partial<Turn> = {}): Turn {
   return {
@@ -69,5 +74,30 @@ describe('AnswerView', () => {
   it('draws no chip for a bracket that was never cited', () => {
     const { el } = setup(turn({ citations: new Set() }));
     expect(el.querySelectorAll('button.cite').length).toBe(0);
+  });
+
+  it.each([
+    [0, null],
+    [1, "1 citation was removed because it didn't match a source."],
+    [2, "2 citations were removed because they didn't match a source."],
+  ])('shows the removed-citation count for %i', (dropped, message) => {
+    const { el } = setup(turn({ dropped }));
+    const line = el.querySelector('.dropped');
+    expect(line?.textContent?.trim() ?? null).toBe(message);
+  });
+
+  it('draws a chip for a sent, cited source inside a refusal', () => {
+    const { el, cited } = setup(
+      turn({
+        status: 'refused',
+        text: ' Nothing matches ticket DC-1042 [DC-1042].',
+        citations: new Set(['DC-1042']),
+      }),
+    );
+    const chips = el.querySelectorAll<HTMLButtonElement>('.refusal button.cite');
+    expect(chips.length).toBe(1);
+    expect(el.querySelector('.refusal .text')!.textContent).not.toContain('[DC-1042]');
+    chips[0].click();
+    expect(cited).toEqual([ticket]);
   });
 });

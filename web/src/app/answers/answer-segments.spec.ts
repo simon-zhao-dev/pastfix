@@ -1,8 +1,14 @@
 import type { SourceRef } from '../api/api-client';
-import { refusalSentence, tidyText, toSegments } from './answer-segments';
+import { tidyText, toSegments } from './answer-segments';
 
 const ticket: SourceRef = { id: 'DC-1042', kind: 'ticket', title: 'Sync', ticketId: 'DC-1042' };
-const runbook: SourceRef = { id: 'rb#quick', kind: 'runbook', title: 'Outlook', section: 'Quick', runbookId: 'rb' };
+const runbook: SourceRef = {
+  id: 'rb#quick',
+  kind: 'runbook',
+  title: 'Outlook',
+  section: 'Quick',
+  runbookId: 'rb',
+};
 const sources = [ticket, runbook];
 const cited = new Set(['DC-1042', 'rb#quick']);
 
@@ -17,17 +23,25 @@ describe('toSegments', () => {
 
   it('handles adjacent citations and citations at the start and end', () => {
     const segments = toSegments('[DC-1042][rb#quick] mid [DC-1042]', cited, sources);
-    expect(segments.map((s) => s.kind)).toEqual(['citation', 'citation', 'text', 'citation']);
+    expect(segments.map((s) => s.kind)).toEqual(['citation', 'citation', 'text']); // the repeated DC-1042 in the same block shows once
   });
 
   it('leaves a trailing open bracket as text', () => {
-    expect(toSegments('See [DC-10', cited, sources)).toEqual([{ kind: 'text', text: 'See [DC-10' }]);
+    expect(toSegments('See [DC-10', cited, sources)).toEqual([
+      { kind: 'text', text: 'See [DC-10' },
+    ]);
   });
 
   it('draws a chip only for an ID that was cited AND is a source', () => {
-    expect(toSegments('a [DC-1042]', new Set(), sources)).toEqual([{ kind: 'text', text: 'a [DC-1042]' }]);
-    expect(toSegments('a [DC-9999]', new Set(['DC-9999']), sources)).toEqual([{ kind: 'text', text: 'a [DC-9999]' }]);
-    expect(toSegments('a [note] b', cited, sources)).toEqual([{ kind: 'text', text: 'a [note] b' }]);
+    expect(toSegments('a [DC-1042]', new Set(), sources)).toEqual([
+      { kind: 'text', text: 'a [DC-1042]' },
+    ]);
+    expect(toSegments('a [DC-9999]', new Set(['DC-9999']), sources)).toEqual([
+      { kind: 'text', text: 'a [DC-9999]' },
+    ]);
+    expect(toSegments('a [note] b', cited, sources)).toEqual([
+      { kind: 'text', text: 'a [note] b' },
+    ]);
   });
 
   it('never turns markup into anything but text', () => {
@@ -48,13 +62,38 @@ describe('display tidying', () => {
   });
 
   it('leaves technical text alone', () => {
-    for (const text of ['Install .NET runtime', 'edit .env now', 'add .gitignore', 'upgrade to v1 .2 today']) {
+    for (const text of [
+      'Install .NET runtime',
+      'edit .env now',
+      'add .gitignore',
+      'upgrade to v1 .2 today',
+    ]) {
       expect(tidyText(text)).toBe(text);
     }
     expect(tidyText('done , then')).toBe('done, then');
   });
+});
 
-  it('trims a refusal sentence', () => {
-    expect(refusalSentence('  The runbooks do not cover this .')).toBe('The runbooks do not cover this.');
+describe('toSegments repeated chips', () => {
+  const chips = (text: string, ids = cited) =>
+    toSegments(text, ids, sources).filter((s) => s.kind === 'citation').length;
+
+  it('keeps one chip for an ID cited after every step of a list', () => {
+    const list =
+      '1. Do a [rb#quick]\n2. Do b [rb#quick]\n3. c [rb#quick]\n4. d [rb#quick]\n5. e [rb#quick]';
+    expect(chips(list)).toBe(1);
+    const text = toSegments(list, cited, sources)
+      .filter((s) => s.kind === 'text')
+      .map((s) => (s as { text: string }).text)
+      .join('');
+    expect(text).toContain('5. e');
+  });
+
+  it('keeps chips for different IDs in the same block', () => {
+    expect(chips('a [rb#quick] b [DC-1042] c [rb#quick]')).toBe(2);
+  });
+
+  it('keeps a chip again in a separate paragraph', () => {
+    expect(chips('a [rb#quick]\n\nb [rb#quick]')).toBe(2);
   });
 });

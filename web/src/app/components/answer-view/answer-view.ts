@@ -1,5 +1,5 @@
 import { Component, computed, input, output } from '@angular/core';
-import { refusalSentence, toSegments } from '../../answers/answer-segments';
+import { toSegments } from '../../answers/answer-segments';
 import type { SourceRef } from '../../api/api-client';
 import type { Turn } from '../../state/chat.store';
 import { focusOnClick } from '../focus-on-click';
@@ -22,7 +22,11 @@ export class AnswerView {
     const turn = this.turn();
     return toSegments(turn.text, turn.citations, turn.sources);
   });
-  protected readonly refusal = computed(() => refusalSentence(this.turn().text));
+  /** The refusal sentence goes through the same chip rules; the removed `[NO_ANSWER]` can leave leading whitespace. */
+  protected readonly refusalSegments = computed(() => {
+    const turn = this.turn();
+    return toSegments(turn.text.trimStart(), turn.citations, turn.sources);
+  });
   protected choose(event: Event, source: SourceRef): void {
     focusOnClick(event);
     this.cite.emit(source);

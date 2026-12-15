@@ -26,7 +26,25 @@ export function toSegments(text: string, citedIds: ReadonlySet<string>, sources:
     last = match.index + match[0].length;
   }
   pushText(raw, text.slice(last));
-  return raw.map((segment) => (segment.kind === 'text' ? { kind: 'text', text: tidyText(segment.text) } : segment));
+  return collapseRepeats(raw).map((segment) => (segment.kind === 'text' ? { kind: 'text', text: tidyText(segment.text) } : segment));
+}
+
+/**
+ * One chip per source per block. A block is a paragraph: text up to a blank line, so a numbered or bulleted list
+ * is one block. A later chip for an ID already shown in the block is dropped and the text around it stays, so a
+ * runbook cited after every step shows once. After a blank line the same ID gets a chip again.
+ */
+function collapseRepeats(segments: Segment[]): Segment[] {
+  const shown = new Set<string>();
+  return segments.filter((segment) => {
+    if (segment.kind === 'text') {
+      if (/\n[ \t]*\n/.test(segment.text)) {
+        shown.clear();
+      }
+      return true;
+    }
+    return !shown.has(segment.id) && !!shown.add(segment.id);
+  });
 }
 
 function pushText(segments: Segment[], text: string): void {
@@ -41,9 +59,4 @@ function pushText(segments: Segment[], text: string): void {
  */
 export function tidyText(text: string): string {
   return text.replace(/ +([.,])(?=\s|$)/g, '$1');
-}
-
-/** The model's sentence in a refusal: the removed `[NO_ANSWER]` can leave leading whitespace. */
-export function refusalSentence(text: string): string {
-  return tidyText(text).trimStart();
 }

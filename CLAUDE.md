@@ -137,12 +137,15 @@ changed since it. It is not to be run again for the committed model (see the rul
   question files are read from the repo through `QuestionFiles.Folder`.
 - The answer tests never call a real chat model: `ScriptedChatClient` (in `PastFix.TestSupport`) replaces `IChatClient`
   in `ApiFactory`, the E2E host and the Assistant tests, and the API runs as "Testing". A fake `HttpMessageHandler`
-  covers `OpenRouterChatClient`. `AnswerIsolationTests` and `InjectionCaseTests` cover isolation and prompt injection.
+  covers `OpenRouterChatClient`. `AnswerIsolationTests` covers answer isolation.
+  `AnswerInjectionTests` (API tests) plants tickets and checks how injected text reaches the prompt and the citations.
+  `InjectionCaseTests` (Assistant tests) checks the three evaluation injection cases are well formed and retrieve their
+  planted ticket.
 - `AnswerPreregistrationTests` pins the answer settings, the prompt (by SHA-256), the metrics and the gates.
   `AnswerResultsTests` regenerates the published tables from the committed `answer-runs/.../results.jsonl` and checks
   them, and checks the freeze commit is in the history (`Preregistration_commit_is_in_this_history`). Offline.
 - The `web` tests are Vitest unit tests (including the SSE parser); `npm run e2e` is one Playwright flow.
-- Run `dotnet test` with Docker running: the storage, API and E2E host tests start Postgres containers.
+- Run `dotnet test` with Docker running: the storage and API tests start Postgres containers. The E2E host (`tests/PastFix.E2EHost`) has no tests of its own; Playwright starts it, and it starts a Testcontainers Postgres.
 
 ## Rules
 
@@ -162,6 +165,9 @@ changed since it. It is not to be run again for the committed model (see the rul
   `tests/PastFix.Assistant.Tests/questions`, `AnswerPreregistrationTests.cs`, the Assistant test project file,
   `Directory.Build.props`, `PastFix.slnx`) must not change to improve a result. Changing any of them means a new
   pre-registration commit and a new run, published as measured; the published numbers are never edited.
+  Product changes to frozen code are allowed after milestone 2, but anything that changes retrieval, the prompt or the
+  filter output breaks `AnswerResultsTests` by design. Such a change needs either a frozen copy of the M2 code path
+  for the published run, or a new pre-registration and run.
 - **Usage rows hold counts only:** `answer_usage` stores tokens, cost, timings and status, never the question or the
   answer text, and has no foreign key to `clients`.
 - **Merge rule:** a milestone branch that carries a pre-registration commit is merged with a **merge commit only**
