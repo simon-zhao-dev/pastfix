@@ -39,6 +39,30 @@ public sealed class ChatGatewayTests
     }
 
     [Fact]
+    public async Task Progress_reports_the_generation_id_and_first_token_before_a_failure()
+    {
+        var time = new FakeTimeProvider();
+        var client = new ScriptedChatClient(
+            ScriptedChatClient.Delay(time, TimeSpan.FromMilliseconds(300)), ScriptedChatClient.Text("Restart "),
+            ScriptedChatClient.Text("the "), ScriptedChatClient.Fail(new ChatModelException("dropped")));
+        var updates = new List<GatewayUpdate>();
+
+        await Assert.ThrowsAsync<ChatModelException>(async () =>
+        {
+            await foreach (var update in Gateway(client, time).StreamAsync(Messages))
+            {
+                updates.Add(update);
+            }
+        });
+
+        // Sent once, before the text that made it known; unchanged state is not repeated.
+        Assert.IsType<Progress>(updates[0]);
+        Assert.Equal(new Progress(ScriptedChatClient.GenerationId, null, new ChatUsage(null, null, null, null), TimeSpan.FromMilliseconds(300)), updates[0]);
+        Assert.Equal(["Restart ", "the "], updates.OfType<TextDelta>().Select(t => t.Text));
+        Assert.Single(updates.OfType<Progress>());
+    }
+
+    [Fact]
     public async Task Without_a_reported_cost_it_is_estimated_from_the_pinned_prices()
     {
         var client = new ScriptedChatClient(ScriptedChatClient.Text("x"), ScriptedChatClient.Usage(2500, 250, null));

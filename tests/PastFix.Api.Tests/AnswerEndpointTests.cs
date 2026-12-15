@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
+using PastFix.Api;
 using PastFix.Assistant;
 using PastFix.Core;
 using PastFix.Core.Search;
@@ -131,6 +132,46 @@ public class AnswerEndpointTests
     }
 
     [Fact]
+    public async Task A_failed_row_keeps_the_generation_id_and_what_else_was_known()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var chat = new ScriptedChatClient(
+            Delay(time, TimeSpan.FromMilliseconds(300)), Text("Recreate the "), Usage(1100, 4, null),
+            Delay(time, TimeSpan.FromMilliseconds(200)), Fail(new ChatModelException("dropped")));
+        await using var factory = await StartAsync(chat, time);
+
+        var events = await AnswerAsync(factory.CreateClient(), "dental-clinic", OutlookQuestion);
+
+        Assert.Equal("error", events[^1].Event);
+        var row = Assert.Single(await UsageRowsAsync(factory));
+        Assert.Equal(("failed", ScriptedChatClient.GenerationId, "DeepInfra"), (row.Status, row.GenerationId, row.Provider));
+        Assert.Equal((300, 500), (row.FirstTokenMs, row.TotalMs));
+        Assert.Equal((1100, 4, "estimate"), (row.InputTokens, row.OutputTokens, row.CostSource));
+    }
+
+    [Fact]
+    public async Task Total_time_runs_from_the_start_of_the_request_to_done()
+    {
+        // The usage insert takes 100 ms; the model 300 ms to the first token and 500 ms in all.
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var chat = new ScriptedChatClient(
+            Delay(time, TimeSpan.FromMilliseconds(300)), Text("Recreate the Outlook profile [DC-1042]."),
+            Delay(time, TimeSpan.FromMilliseconds(200)), Usage(900, 10, null), Finish("stop"));
+        await using var factory = new SlowUsageFactory(time) { ScriptedChat = chat, Time = time };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var answered = await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+        var refused = await AnswerAsync(http, "dental-clinic", "zzqx flibbertigibbet");
+
+        var done = answered[^1].Data;
+        Assert.Equal((300, 600), (done.GetProperty("firstTokenMs").GetInt32(), done.GetProperty("totalMs").GetInt32()));
+        Assert.Equal(100, refused[^1].Data.GetProperty("totalMs").GetInt32());
+        var rows = await UsageRowsAsync(factory);
+        Assert.Equal([(300, 600), (0, 100)], rows.Select(r => (r.FirstTokenMs, r.TotalMs)));
+    }
+
+    [Fact]
     public async Task Unexpected_failure_is_an_internal_error_with_a_generic_message()
     {
         // HttpClient's own timeout throws TaskCanceledException, which is not the browser's cancellation.
@@ -190,6 +231,8 @@ public class AnswerEndpointTests
         var row = Assert.Single(await UsageRowsAsync(factory));
         Assert.Null(row.ErrorCode);
         Assert.NotNull(row.CompletedAt);
+        Assert.Equal(ScriptedChatClient.GenerationId, row.GenerationId);
+        Assert.NotNull(row.FirstTokenMs);
     }
 
     [Theory]
@@ -396,6 +439,28 @@ public class AnswerEndpointTests
             services.RemoveAll<IAnswerUsageRecorder>();
             services.AddSingleton<IAnswerUsageRecorder>(new RefusingRecorder());
         }
+    }
+
+    private sealed class SlowUsageFactory(FakeTimeProvider time) : ApiFactory
+    {
+        protected override void ReplaceServices(IServiceCollection services)
+        {
+            services.RemoveAll<IAnswerUsageRecorder>();
+            services.AddSingleton<IAnswerUsageRecorder>(sp => new SlowStartRecorder(
+                new PostgresUsageRecorder(sp.GetRequiredService<Npgsql.NpgsqlDataSource>()), time));
+        }
+    }
+
+    private sealed class SlowStartRecorder(IAnswerUsageRecorder inner, FakeTimeProvider time) : IAnswerUsageRecorder
+    {
+        public Task StartAsync(AnswerStarted start, CancellationToken cancellationToken)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(100));
+            return inner.StartAsync(start, cancellationToken);
+        }
+
+        public Task FinishAsync(Guid answerId, AnswerFinished end, CancellationToken cancellationToken) =>
+            inner.FinishAsync(answerId, end, cancellationToken);
     }
 
     private sealed class RefusingRecorder : IAnswerUsageRecorder

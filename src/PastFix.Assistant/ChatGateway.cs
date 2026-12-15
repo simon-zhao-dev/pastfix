@@ -17,6 +17,13 @@ public abstract record GatewayUpdate;
 
 public sealed record TextDelta(string Text) : GatewayUpdate;
 
+/// <summary>
+/// What is known about the call so far, sent whenever it changes (before the text that changed it). It lets a caller
+/// record the generation ID, provider, first-token time and any usage of an answer that fails or is cancelled before
+/// <see cref="Finished"/>. <paramref name="FirstToken"/> is null until text has arrived.
+/// </summary>
+public sealed record Progress(string? GenerationId, string? Provider, ChatUsage Usage, TimeSpan? FirstToken) : GatewayUpdate;
+
 /// <summary>The end of a stream. <paramref name="FirstToken"/> is the total time when no text arrived.</summary>
 public sealed record Finished(
     ChatUsage Usage,
@@ -45,6 +52,7 @@ public sealed class ChatGateway(IChatClient client, ChatModel model, AnswerSetti
         decimal? reportedCost = null;
         string? finishReason = null, generationId = null, provider = null;
         TimeSpan? firstToken = null;
+        Progress? reported = null;
 
         try
         {
@@ -98,14 +106,21 @@ public sealed class ChatGateway(IChatClient client, ChatModel model, AnswerSetti
                 }
 
                 var text = string.Concat(update.Contents.OfType<TextContent>().Select(t => t.Text));
+                if (text.Length > 0 && firstToken is null)
+                {
+                    firstToken = timeProvider.GetElapsedTime(started);
+                    first.Dispose(); // the first-token timer has done its job
+                }
+
+                var progress = new Progress(generationId, provider, Usage(inputTokens, outputTokens, reportedCost), firstToken);
+                if (progress != reported)
+                {
+                    reported = progress;
+                    yield return progress;
+                }
+
                 if (text.Length > 0)
                 {
-                    if (firstToken is null)
-                    {
-                        firstToken = timeProvider.GetElapsedTime(started);
-                        first.Dispose(); // the first-token timer has done its job
-                    }
-
                     yield return new TextDelta(text);
                 }
             }

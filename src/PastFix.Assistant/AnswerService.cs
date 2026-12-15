@@ -9,13 +9,16 @@ namespace PastFix.Assistant;
 /// <summary>
 /// An answer that is ready to stream: retrieved, its prompt built and its usage row started. Nothing has been sent to
 /// the model yet. <paramref name="Messages"/> is empty when nothing was retrieved (the model is not called).
+/// <paramref name="Started"/> is the <see cref="TimeProvider"/> timestamp of the start of preparation: total time runs
+/// from there to the last event.
 /// </summary>
 public sealed record PreparedAnswer(
     Guid AnswerId,
     ClientInfo Client,
     string SearchMode,
     IReadOnlyList<Source> Sources,
-    IReadOnlyList<ChatMessage> Messages);
+    IReadOnlyList<ChatMessage> Messages,
+    long Started);
 
 /// <summary>Thrown before an answer starts when it can't be given at all (no key, or usage can't be recorded): a 503.</summary>
 public sealed class AnswersUnavailableException(string message, Exception? innerException = null)
@@ -80,11 +83,12 @@ public sealed class AnswerService
     public async Task<PreparedAnswer> PrepareAsync(
         KnowledgeBase knowledgeBase, string searchMode, string? clientId, string question, CancellationToken cancellationToken)
     {
+        var started = _time.GetTimestamp();
         var retrieved = await knowledgeBase.RetrieveAsync(clientId, question, _settings.RetrievalLimits, cancellationToken);
         var messages = retrieved.Sources.Count == 0
             ? []
             : AnswerPrompt.Build(retrieved.Client, retrieved.Sources, question);
-        var answer = new PreparedAnswer(Guid.CreateVersion7(), retrieved.Client, searchMode, retrieved.Sources, messages);
+        var answer = new PreparedAnswer(Guid.CreateVersion7(), retrieved.Client, searchMode, retrieved.Sources, messages, started);
 
         try
         {
@@ -111,35 +115,22 @@ public sealed class AnswerService
     public async IAsyncEnumerable<AnswerEvent> StreamAsync(
         PreparedAnswer answer, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var outcome = new Outcome(_time.GetTimestamp());
+        var outcome = new Outcome(answer.Started, _time);
         IAsyncEnumerator<GatewayUpdate>? updates = null;
         try
         {
-            yield return new SourcesEvent(answer.AnswerId, answer.SearchMode, answer.Sources.Select(ToRef).ToList());
-
-            if (answer.Sources.Count == 0)
+            var (events, end, filter) = Begin(answer, outcome, cancellationToken, ref updates);
+            foreach (var e in events)
             {
-                outcome.CompleteWithoutModel();
-                yield return new DeltaEvent(NoSourcesMessage);
-                yield return new UsageEvent(_model.Name, 0, 0, 0m, Name(CostSource.Estimate));
-                yield return new DoneEvent(Refused: true, Truncated: false, DroppedCitations: 0, FirstTokenMs: 0, TotalMs: 0);
-                yield break;
+                yield return e;
             }
 
-            var filter = new CitationFilter(answer.Sources.Select(s => s.Id).ToList());
-            outcome.Filter = filter;
-            updates = _gateway.StreamAsync(answer.Messages, cancellationToken).GetAsyncEnumerator(cancellationToken);
-            while (true)
+            while (!end)
             {
-                var (events, end) = await NextAsync(answer, updates, filter, outcome, cancellationToken);
+                (events, end) = await NextAsync(answer, updates!, filter!, outcome, cancellationToken);
                 foreach (var e in events)
                 {
                     yield return e;
-                }
-
-                if (end)
-                {
-                    yield break;
                 }
             }
         }
@@ -161,6 +152,35 @@ public sealed class AnswerService
         }
     }
 
+    // The sources event and the start of the model call. Like NextAsync, it turns any exception into the last event.
+    private (IReadOnlyList<AnswerEvent> Events, bool End, CitationFilter? Filter) Begin(
+        PreparedAnswer answer, Outcome outcome, CancellationToken cancellationToken, ref IAsyncEnumerator<GatewayUpdate>? updates)
+    {
+        var events = new List<AnswerEvent>();
+        try
+        {
+            events.Add(new SourcesEvent(answer.AnswerId, answer.SearchMode, answer.Sources.Select(ToRef).ToList()));
+            if (answer.Sources.Count == 0)
+            {
+                var total = outcome.CompleteWithoutModel();
+                events.Add(new DeltaEvent(NoSourcesMessage));
+                events.Add(new UsageEvent(_model.Name, 0, 0, 0m, Name(CostSource.Estimate)));
+                events.Add(new DoneEvent(Refused: true, Truncated: false, DroppedCitations: 0, FirstTokenMs: 0, TotalMs: total));
+                return (events, true, null);
+            }
+
+            var filter = new CitationFilter(answer.Sources.Select(s => s.Id).ToList());
+            outcome.Filter = filter;
+            updates = _gateway.StreamAsync(answer.Messages, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            return (events, false, filter);
+        }
+        catch (Exception ex)
+        {
+            events.AddRange(Failed(answer, outcome, ex, cancellationToken));
+            return (events, true, null);
+        }
+    }
+
     // One step of the model stream, turned into events. Every exception ends the answer here, so the iterator above
     // never has to catch (it can't yield inside a catch).
     private async Task<(IReadOnlyList<AnswerEvent> Events, bool End)> NextAsync(
@@ -176,41 +196,51 @@ public sealed class AnswerService
 
             switch (updates.Current)
             {
+                case Progress progress:
+                    outcome.Progress = progress;
+                    return ([], false);
                 case TextDelta delta:
                     return (ToEvents(filter.Push(delta.Text)), false);
                 case Finished finished:
                     var events = ToEvents(filter.Complete()).ToList();
-                    outcome.Complete(finished);
+                    var total = outcome.Complete(finished);
                     var usage = finished.Usage;
                     events.Add(new UsageEvent(_model.Name, usage.InputTokens, usage.OutputTokens, usage.CostUsd, Name(usage.Source)));
                     events.Add(new DoneEvent(filter.Refused, outcome.Truncated, filter.DroppedCount,
-                        Milliseconds(finished.FirstToken), Milliseconds(finished.Total)));
+                        Milliseconds(finished.FirstToken), total));
                     return (events, true);
                 default:
                     throw new InvalidOperationException($"Unexpected gateway update {updates.Current.GetType().Name}.");
             }
         }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
-        {
-            // The browser went away: whatever the model call threw on the way out, nobody is listening for an event.
-            outcome.Cancel();
-            return ([], true);
-        }
-        catch (ChatTimeoutException ex)
-        {
-            _logger.LogWarning("Answer {AnswerId} timed out: {Message}", answer.AnswerId, ex.Message);
-            return (Fail(outcome, AnswerErrorCodes.Timeout, $"{ex.Message} Try again."), true);
-        }
-        catch (ChatModelException ex)
-        {
-            _logger.LogWarning(ex, "The model could not finish answer {AnswerId}.", answer.AnswerId);
-            return (Fail(outcome, AnswerErrorCodes.ModelUnavailable, ModelUnavailableMessage), true);
-        }
         catch (Exception ex)
         {
-            // Includes a TaskCanceledException from an HTTP timeout, which is not the caller's cancellation.
-            _logger.LogError(ex, "Answer {AnswerId} failed.", answer.AnswerId);
-            return (Fail(outcome, AnswerErrorCodes.Internal, InternalMessage), true);
+            return (Failed(answer, outcome, ex, cancellationToken), true);
+        }
+    }
+
+    // The last events of an answer that did not finish: none when the browser went away, else one error.
+    private IReadOnlyList<AnswerEvent> Failed(PreparedAnswer answer, Outcome outcome, Exception ex, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            // Whatever the model call threw on the way out, nobody is listening for an event.
+            outcome.Cancel();
+            return [];
+        }
+
+        switch (ex)
+        {
+            case ChatTimeoutException:
+                _logger.LogWarning("Answer {AnswerId} timed out: {Message}", answer.AnswerId, ex.Message);
+                return Fail(outcome, AnswerErrorCodes.Timeout, $"{ex.Message} Try again.");
+            case ChatModelException:
+                _logger.LogWarning(ex, "The model could not finish answer {AnswerId}.", answer.AnswerId);
+                return Fail(outcome, AnswerErrorCodes.ModelUnavailable, ModelUnavailableMessage);
+            default:
+                // Includes a TaskCanceledException from an HTTP timeout, which is not the caller's cancellation.
+                _logger.LogError(ex, "Answer {AnswerId} failed.", answer.AnswerId);
+                return Fail(outcome, AnswerErrorCodes.Internal, InternalMessage);
         }
     }
 
@@ -255,7 +285,7 @@ public sealed class AnswerService
 
     private async Task FinishAsync(PreparedAnswer answer, Outcome outcome, bool cancelled)
     {
-        var end = outcome.ToEnd(_time, cancelled);
+        var end = outcome.ToEnd(cancelled);
         try
         {
             await _usage.FinishAsync(answer.AnswerId, end, CancellationToken.None);
@@ -275,65 +305,86 @@ public sealed class AnswerService
 
     private static int Milliseconds(TimeSpan time) => (int)Math.Round(time.TotalMilliseconds);
 
-    /// <summary>What the usage row needs to know about how the answer went.</summary>
-    private sealed class Outcome(long started)
+    /// <summary>
+    /// What the usage row needs to know about how the answer went. Total time runs from the start of preparation to
+    /// the last event (or to the end of the stream, when it was abandoned without one).
+    /// </summary>
+    private sealed class Outcome(long started, TimeProvider time)
     {
         private AnswerStatus? _status;
         private Finished? _finished;
         private string? _errorCode;
+        private int? _totalMs;
         private bool _modelCalled = true;
 
         public CitationFilter? Filter { get; set; }
 
+        /// <summary>The latest of what the gateway knew before it finished (or didn't).</summary>
+        public Progress? Progress { get; set; }
+
         public bool Truncated => _finished?.FinishReason == "length";
 
-        public void CompleteWithoutModel()
+        public int CompleteWithoutModel()
         {
-            _status = AnswerStatus.Completed;
             _modelCalled = false;
+            return End(AnswerStatus.Completed);
         }
 
-        public void Complete(Finished finished)
+        public int Complete(Finished finished)
         {
-            _status = AnswerStatus.Completed;
             _finished = finished;
+            return End(AnswerStatus.Completed);
         }
 
-        public void Cancel() => _status = AnswerStatus.Cancelled;
+        public void Cancel() => End(AnswerStatus.Cancelled);
 
         public void Fail(string code)
         {
-            _status = AnswerStatus.Failed;
             _errorCode = code;
+            End(AnswerStatus.Failed);
         }
 
-        public AnswerFinished ToEnd(TimeProvider time, bool cancelled)
+        public AnswerFinished ToEnd(bool cancelled)
         {
             // No status means the stream was abandoned before it ended: by the browser, or by an error writing it.
-            var status = _status ?? (cancelled ? AnswerStatus.Cancelled : AnswerStatus.Failed);
-            var errorCode = _status is null && !cancelled ? AnswerErrorCodes.Internal : _errorCode;
-            var total = Milliseconds(time.GetElapsedTime(started));
+            if (_status is null)
+            {
+                if (!cancelled)
+                {
+                    _errorCode = AnswerErrorCodes.Internal;
+                }
+
+                End(cancelled ? AnswerStatus.Cancelled : AnswerStatus.Failed);
+            }
 
             if (!_modelCalled)
             {
-                return new AnswerFinished(time.GetUtcNow(), status, new ChatUsage(0, 0, 0m, CostSource.Estimate), null, null,
-                    Refused: true, Truncated: false, CitationsValid: 0, CitationsDropped: 0, FirstTokenMs: 0, TotalMs: 0, null);
+                return new AnswerFinished(time.GetUtcNow(), _status!.Value, new ChatUsage(0, 0, 0m, CostSource.Estimate), null, null,
+                    Refused: true, Truncated: false, CitationsValid: 0, CitationsDropped: 0, FirstTokenMs: 0, TotalMs: _totalMs, null);
             }
 
             var finished = _finished;
+            var firstToken = finished?.FirstToken ?? Progress?.FirstToken;
             return new AnswerFinished(
                 time.GetUtcNow(),
-                status,
-                finished?.Usage ?? new ChatUsage(null, null, null, null),
-                finished?.Provider,
-                finished?.GenerationId,
+                _status!.Value,
+                finished?.Usage ?? Progress?.Usage ?? new ChatUsage(null, null, null, null),
+                finished?.Provider ?? Progress?.Provider,
+                finished?.GenerationId ?? Progress?.GenerationId,
                 Refused: finished is null ? null : Filter?.Refused,
                 Truncated: finished is null ? null : Truncated,
                 CitationsValid: Filter?.ValidCitations.Count,
                 CitationsDropped: Filter?.DroppedCount,
-                FirstTokenMs: finished is null ? null : Milliseconds(finished.FirstToken),
-                TotalMs: finished is null ? total : Milliseconds(finished.Total),
-                errorCode);
+                FirstTokenMs: firstToken is null ? null : Milliseconds(firstToken.Value),
+                TotalMs: _totalMs,
+                _errorCode);
+        }
+
+        private int End(AnswerStatus status)
+        {
+            _status = status;
+            _totalMs = Milliseconds(time.GetElapsedTime(started));
+            return _totalMs.Value;
         }
     }
 }
