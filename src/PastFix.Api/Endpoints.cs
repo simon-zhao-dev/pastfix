@@ -12,9 +12,9 @@ public static class Endpoints
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/health", (SearchModes modes, SearchStatus status) =>
+        api.MapGet("/health", (SearchModes modes, SearchStatus status, AnswerAvailability answers) =>
             Results.Ok(new HealthResponse("ok", modes.For(null).Clients.Count, Name(status.Mode), status.EmbeddingModel,
-                modes.Available.Select(Name).ToList())));
+                modes.Available.Select(Name).ToList(), answers.Enabled)));
 
         api.MapGet("/clients", (SearchModes modes) => Results.Ok(modes.For(null).Clients));
 
@@ -72,6 +72,7 @@ public static class Endpoints
 
 /// <summary>
 /// SearchMode is the default mode; SearchModes lists every mode a request can choose. EmbeddingModel is null in
-/// keyword mode.
+/// keyword mode. Answers is false when the server has no chat model or no OpenRouter key.
 /// </summary>
-public sealed record HealthResponse(string Status, int Clients, string SearchMode, string? EmbeddingModel, IReadOnlyList<string> SearchModes);
+public sealed record HealthResponse(
+    string Status, int Clients, string SearchMode, string? EmbeddingModel, IReadOnlyList<string> SearchModes, bool Answers);

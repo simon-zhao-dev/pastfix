@@ -20,10 +20,13 @@ public static class KnowledgeBaseStartup
 
     /// <summary>
     /// Registers the knowledge bases and search status, which <see cref="InitializeAsync"/> fills in before the app
-    /// runs, and the query embedder that hybrid mode uses. Tests replace <see cref="IQueryEmbedder"/>.
+    /// runs, the query embedder that hybrid mode uses, and the database. Tests replace <see cref="IQueryEmbedder"/>.
     /// </summary>
     public static IServiceCollection AddKnowledgeBase(this IServiceCollection services)
     {
+        // One data source for the app's lifetime: startup reads the knowledge base through it, answers write usage rows.
+        services.AddSingleton(sp => Database.CreateDataSource(ConnectionStringFrom(sp.GetRequiredService<IConfiguration>())));
+
         services.AddSingleton<Holder>();
         services.AddSingleton(sp => sp.GetRequiredService<Holder>().Modes
             ?? throw new InvalidOperationException("The knowledge base was used before it was loaded."));
@@ -68,15 +71,11 @@ public static class KnowledgeBaseStartup
             };
         }
 
-        var connectionString = config.GetConnectionString(Database.ConnectionStringName);
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException(
-                $"ConnectionStrings:{Database.ConnectionStringName} is not set. {StartDatabase} and run in Development, "
-                + "or set the connection string.");
-        }
+        // An unknown OpenRouter:ChatModel stops startup too; a missing key only turns answers off.
+        var answers = app.Services.GetRequiredService<AnswerAvailability>();
 
-        await using var dataSource = Database.CreateDataSource(connectionString);
+        var connectionString = ConnectionStringFrom(config);
+        var dataSource = app.Services.GetRequiredService<NpgsqlDataSource>();
         var target = new NpgsqlConnectionStringBuilder(connectionString);
         var where = $"database '{target.Database}' on {target.Host}:{target.Port}";
         try
@@ -98,9 +97,10 @@ public static class KnowledgeBaseStartup
             holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
             holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
             app.Logger.LogInformation(
-                "Serving {Count} clients from the {Where}, {Mode} search by default{Model}.",
+                "Serving {Count} clients from the {Where}, {Mode} search by default{Model}. {Answers}",
                 keyword.Clients.Count, where, mode.ToString().ToLowerInvariant(),
-                hybrid is null ? "" : $" with {hybrid.Model.Name}");
+                hybrid is null ? "" : $" with {hybrid.Model.Name}",
+                answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -112,6 +112,16 @@ public static class KnowledgeBaseStartup
             // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
             throw new InvalidOperationException($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
         }
+    }
+
+    private static string ConnectionStringFrom(IConfiguration config)
+    {
+        var connectionString = config.GetConnectionString(Database.ConnectionStringName);
+        return string.IsNullOrWhiteSpace(connectionString)
+            ? throw new InvalidOperationException(
+                $"ConnectionStrings:{Database.ConnectionStringName} is not set. {StartDatabase} and run in Development, "
+                + "or set the connection string.")
+            : connectionString;
     }
 
     /// <summary>OpenRouter:EmbeddingModel, which must be one of the measured OpenRouter models.</summary>
