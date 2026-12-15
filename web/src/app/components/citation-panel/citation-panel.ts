@@ -1,5 +1,5 @@
 import { HttpErrorResponse, httpResource } from '@angular/common/http';
-import { afterRenderEffect, Component, computed, ElementRef, input, output, viewChild } from '@angular/core';
+import { afterRenderEffect, Component, computed, ElementRef, inject, input, output, viewChild } from '@angular/core';
 import type { ProblemDetails, SectionResult, SourceRef, Ticket } from '../../api/api-client';
 import { apiUrl } from '../../api/api-url';
 
@@ -15,12 +15,17 @@ let nextId = 0;
   selector: 'app-citation-panel',
   templateUrl: './citation-panel.html',
   styleUrl: './citation-panel.css',
-  host: { '(document:keydown.escape)': 'closed.emit()' },
+  host: { '(document:keydown.escape)': 'onEscape($event)' },
 })
 export class CitationPanel {
   readonly clientId = input.required<string>();
   readonly source = input.required<SourceRef>();
-  readonly closed = output<void>();
+  /**
+   * Emits whether focus should go back to the opener. Close always does; Esc does only when focus was inside the
+   * panel, so Esc while typing in the composer closes the panel without pulling the user out of the textarea.
+   */
+  readonly closed = output<boolean>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   protected readonly headingId = `citation-panel-heading-${nextId++}`;
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
@@ -59,6 +64,14 @@ export class CitationPanel {
     const problem = error instanceof HttpErrorResponse ? (error.error as ProblemDetails | null) : null;
     return problem?.detail ?? "Couldn't load this source. Close the panel and try again.";
   });
+
+  protected onEscape(event: Event): void {
+    const key = event as KeyboardEvent;
+    if (key.defaultPrevented || key.isComposing) {
+      return;
+    }
+    this.closed.emit(this.host.nativeElement.contains(document.activeElement));
+  }
 
   constructor() {
     // Runs after each render in which the source changed, so a second source opened while the panel is already

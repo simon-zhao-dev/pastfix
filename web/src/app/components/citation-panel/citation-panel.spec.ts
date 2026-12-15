@@ -91,11 +91,12 @@ describe('CitationPanel', () => {
     const { fixture, http, el } = panel('acme', ticket);
     http.expectOne('/api/clients/acme/tickets/DC-1042').flush(ticketBody);
     await fixture.whenStable();
-    let closed = 0;
-    fixture.componentInstance.closed.subscribe(() => closed++);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const closed: boolean[] = [];
+    fixture.componentInstance.closed.subscribe((restore) => closed.push(restore));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); // focus is on the heading
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, isComposing: true }));
     el.querySelector<HTMLButtonElement>('button')!.click();
-    expect(closed).toBe(2);
+    expect(closed).toEqual([true, true]);
   });
 });
 
@@ -161,6 +162,46 @@ describe('CitationPanel in the chat page', () => {
     harness.detectChanges();
     expect(el.querySelector('aside')).toBeNull();
     expect(document.activeElement).toBe(item);
+  });
+
+  it('returns focus to the opener of the source shown after switching sources', async () => {
+    for (const close of [
+      () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+      (el: HTMLElement) => el.querySelector<HTMLButtonElement>('aside button')!.click(),
+    ]) {
+      const { harness, http, el } = await openChat();
+      const chip = el.querySelector<HTMLButtonElement>('button.cite')!;
+      const item = el.querySelectorAll<HTMLButtonElement>('app-source-list button')[0];
+      chip.focus();
+      chip.click();
+      harness.detectChanges();
+      http.expectOne('/api/clients/acme/tickets/DC-1042').flush(ticketBody);
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+      item.focus();
+      item.click();
+      harness.detectChanges();
+      http.expectOne('/api/clients/acme/runbooks/outlook-sync?section=quick-checks').flush(sectionBody);
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+      close(el);
+      harness.detectChanges();
+      expect(el.querySelector('aside')).toBeNull();
+      expect(document.activeElement).toBe(item);
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('Esc from the composer closes the panel and leaves focus in the textarea', async () => {
+    const { harness, store, el } = await openChat();
+    store.openSource.set(ticket);
+    harness.detectChanges();
+    const textarea = el.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    harness.detectChanges();
+    expect(el.querySelector('aside')).toBeNull();
+    expect(document.activeElement).toBe(textarea);
   });
 
   it('closes when the client changes', async () => {

@@ -8,15 +8,15 @@
 
 <div class="visually-hidden" aria-live="polite" role="status">{{ announcement() }}</div>
 
+@if (chat.openSource(); as source) {
+  @if (chat.clientId(); as panelClient) {
+    <app-citation-panel [clientId]="panelClient" [source]="source" (closed)="close($event)" />
+  }
+}
+
 <app-composer
   [unavailableReason]="unavailable()"
   [streaming]="chat.isStreaming()"
   (send)="chat.ask($event)"
   (stop)="chat.stop()"
 />
-
-@if (chat.openSource(); as source) {
-  @if (chat.clientId(); as panelClient) {
-    <app-citation-panel [clientId]="panelClient" [source]="source" (closed)="close()" />
-  }
-}

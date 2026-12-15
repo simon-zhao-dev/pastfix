@@ -45,23 +45,28 @@ export class ChatPage {
   private opener: HTMLElement | null = null;
 
   protected open(source: SourceRef): void {
-    // When the panel is already open the opener stays the first one, so closing returns to where the user began.
-    if (!this.chat.openSource() && document.activeElement instanceof HTMLElement) {
-      this.opener = document.activeElement;
+    // Closing returns to the opener of the source being shown, so every open records it (focus can't be in the
+    // panel here, but a click inside it must never become the opener).
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('app-citation-panel')) {
+      this.opener = active;
     }
     this.chat.openSource.set(source);
   }
 
-  protected close(): void {
+  protected close(restoreFocus: boolean): void {
     this.chat.openSource.set(null);
     const opener = this.opener;
     this.opener = null;
-    if (opener?.isConnected) {
+    if (restoreFocus && opener?.isConnected) {
       opener.focus();
     }
   }
 
   constructor() {
-    effect(() => this.chat.setClient(this.clientId()));
+    effect(() => {
+      this.chat.setClient(this.clientId());
+      this.opener = null;
+    });
   }
 }

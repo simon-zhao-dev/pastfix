@@ -1,5 +1,6 @@
 import { Component, input, output } from '@angular/core';
 import type { SourceRef } from '../../api/api-client';
+import { focusOnClick } from '../focus-on-click';
 import { sourceLabel } from '../answer-view/source-label';
 
 /** The sources that were sent to the model, each a button that opens it; the ones the answer cited are marked. */
@@ -32,8 +33,7 @@ export class SourceList {
   protected readonly label = sourceLabel;
 
   protected choose(event: Event, source: SourceRef): void {
-    // Safari doesn't focus a button on click; the page returns focus to the opener, so make it the focused element.
-    (event.currentTarget as HTMLElement).focus();
+    focusOnClick(event);
     this.open.emit(source);
   }
 }

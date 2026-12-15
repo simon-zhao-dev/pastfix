@@ -3,7 +3,7 @@
     <h2 [id]="headingId" #heading tabindex="-1">
       {{ source().kind === 'ticket' ? (source().ticketId ?? source().id) + ': ' + source().title : source().title }}
     </h2>
-    <button type="button" (click)="closed.emit()">Close</button>
+    <button type="button" (click)="closed.emit(true)">Close</button>
   </div>
 
   @if (errorMessage(); as message) {
