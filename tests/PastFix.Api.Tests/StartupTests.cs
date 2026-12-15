@@ -68,6 +68,7 @@ public class StartupTests
         var rows = (await AnswerRequests.UsageRowsAsync(factory)).ToDictionary(r => r.Id);
         Assert.Equal("cancelled", rows[old].Status);
         Assert.NotNull(rows[old].CompletedAt);
+        Assert.Equal("abandoned", rows[old].ErrorCode);
         Assert.Equal("started", rows[recent].Status);
         Assert.Null(rows[recent].CompletedAt);
         Assert.Equal("failed", rows[done].Status);

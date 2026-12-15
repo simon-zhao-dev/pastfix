@@ -21,7 +21,7 @@ public sealed record AnswerUsageEnd(
 
 /// <summary>
 /// Records one row per answer in answer_usage. The row is inserted before the model is called and finished
-/// afterwards, so a crash leaves a 'started' row instead of losing the spend. The table has no foreign key to clients
+/// afterwards, so a crash leaves a 'started' row (later marked cancelled with error_code 'abandoned' by the startup sweep) instead of losing the spend. The table has no foreign key to clients
 /// on purpose: a data reload must not delete usage history.
 /// </summary>
 public static class UsageStore
@@ -71,8 +71,8 @@ public static class UsageStore
     }
 
     /// <summary>
-    /// Marks rows still 'started' that began before <paramref name="olderThan"/> as 'cancelled', finished at
-    /// <paramref name="now"/>: the process that wrote them died before it could finish them. Counts only; nothing else
+    /// Marks rows still 'started' that began before <paramref name="olderThan"/> as 'cancelled' with error_code 'abandoned' (so a crash differs
+    /// from a user cancel), finished at <paramref name="now"/>: the process that wrote them died before it could finish them. Counts only; nothing else
     /// is touched. Returns how many rows were changed (zero is normal).
     /// </summary>
     public static async Task<int> CancelAbandonedAsync(
@@ -80,7 +80,7 @@ public static class UsageStore
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return await connection.ExecuteAsync(new CommandDefinition(
-            "update answer_usage set status = 'cancelled', completed_at = @now where status = 'started' and created_at < @olderThan",
+            "update answer_usage set status = 'cancelled', completed_at = @now, error_code = 'abandoned' where status = 'started' and created_at < @olderThan",
             new { olderThan = olderThan.ToUniversalTime(), now = now.ToUniversalTime() }, cancellationToken: cancellationToken));
     }
 

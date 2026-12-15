@@ -110,7 +110,9 @@ changed since it. It is not to be run again for the committed model (see the rul
   `RetrieveAsync` (4 runbook sections + 4 tickets + at most 2 tickets named by ID, this client only), then the
   `answer_usage` row with status `started` → `AnswerPrompt` → `ChatGateway` (streams the model) → `CitationFilter`
   (drops citations to anything not sent, counted; removes `[NO_ANSWER]`) → SSE events `sources`, `delta`, `citation`,
-  `usage`, then exactly one `done` or `error` → the usage row is finished (completed, cancelled or failed). If the response ends before the stream ever runs, the endpoint finishes the row as cancelled; at startup, rows still `started` after 10 minutes are set to cancelled. Everything
+  `usage`, then exactly one `done` or `error` → the usage row is finished (completed, cancelled or failed).
+  If the response ends before the stream ever runs, the endpoint finishes the row as cancelled; at startup, rows still
+  `started` after 10 minutes are set to cancelled with `error_code` `abandoned`. Everything
   that can be a problem response (400, 503) happens before the stream starts. No chat key: the API starts, answers
   return 503 and `/api/health` has `answers: false`.
 - **Ticket IDs** (e.g. `DC-1042`) are not in the searched text; they go through `GetTicket`, an exact lookup.

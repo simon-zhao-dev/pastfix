@@ -21,9 +21,17 @@ public sealed record PreparedAnswer(
     long Started)
 {
     // Whoever flips this first owns finishing the usage row: the stream, or AbandonAsync when it never ran.
-    private int _claimed;
+    // Held by reference, so a copy made with `with` shares it and the row is still finished once.
+    private readonly Claim _claim = new();
 
-    internal bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
+    internal bool TryClaim() => _claim.TryTake();
+
+    private sealed class Claim
+    {
+        private int _taken;
+
+        public bool TryTake() => Interlocked.Exchange(ref _taken, 1) == 0;
+    }
 }
 
 /// <summary>Thrown before an answer starts when it can't be given at all (no key, or usage can't be recorded): a 503.</summary>
@@ -321,7 +329,7 @@ public sealed class AnswerService
         }
         catch (Exception ex)
         {
-            // The answer has been sent; the row stays 'started', which still shows that money may have been spent.
+            // The answer has been sent; the row stays 'started' until the next startup sweep marks it cancelled with error_code 'abandoned'.
             _logger.LogError(ex, "Could not finish the usage row of answer {AnswerId} ({Status}).", answer.AnswerId, end.Status);
         }
     }

@@ -36,11 +36,15 @@ public sealed class CitationFilter
     public const string RefusalMarker = "NO_ANSWER";
     private const int MaxHeld = 80;
 
+    // A bracket that opens like the refusal marker may carry a sentence of explanation; it is held this long.
+    private const int MaxHeldMarker = 600;
+
     private static readonly Regex TicketId = new(@"^[A-Za-z]{2,4}-[0-9]{3,6}$", RegexOptions.Compiled);
     private static readonly Regex TokenRun = new("[A-Za-z0-9#-]+", RegexOptions.Compiled);
     private static readonly Regex Marker = new(RefusalMarker, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    // The refusal marker with something after it: "NO_ANSWER: the sources don't say", "NO ANSWER", "no-answer see DC-1042".
-    private static readonly Regex MarkerVariant = new(@"^NO[_\- ]ANSWER\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // The refusal marker with something after it: "NO_ANSWER: the sources don't say" (any case), "NO ANSWER", "NO-ANSWER see
+    // DC-1042". The space and hyphen spellings need upper case, so a quoted note like "[No answer from site contact]" stays text.
+    private static readonly Regex MarkerVariant = new(@"^(?i:NO_ANSWER)\b|^NO[ \-]ANSWER\b", RegexOptions.Compiled);
     private static readonly Regex RunbookId = new(@"^[A-Za-z0-9-]+#[A-Za-z0-9-]+$", RegexOptions.Compiled);
 
     private readonly Dictionary<string, string> _sent = new(StringComparer.OrdinalIgnoreCase);
@@ -127,10 +131,12 @@ public sealed class CitationFilter
                 break;
             default:
                 _held.Append(c);
-                if (_held.Length >= MaxHeld) StartOverflow(text);
+                if (_held.Length >= MaxHeld && (_held.Length >= MaxHeldMarker || !StartsLikeMarker())) StartOverflow(text);
                 break;
         }
     }
+
+    private bool StartsLikeMarker() => MarkerVariant.IsMatch(_held.ToString(1, _held.Length - 1).TrimStart());
 
     // Too long to be a citation. The rest of the bracket is plain text, still scrubbed token by token, so an ID
     // that straddles the limit is caught whole.

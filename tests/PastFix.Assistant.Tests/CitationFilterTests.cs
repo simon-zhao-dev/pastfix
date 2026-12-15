@@ -236,7 +236,7 @@ public class CitationFilterTests
     [InlineData("[NO ANSWER]")]
     [InlineData("[NO-ANSWER]")]
     [InlineData("[ no_answer ]")]
-    [InlineData("[No Answer - nothing here]")]
+    [InlineData("[no_answer - nothing here]")]
     public void NO_ANSWER_variants_set_Refused_and_are_removed(string marker)
     {
         var (text, filter, cited) = Run("Before " + marker + " after.");
@@ -259,6 +259,40 @@ public class CitationFilterTests
             Assert.True(filter.Refused, $"cut at {cut}");
             Assert.Equal("Before  after.", text);
         }
+    }
+
+    [Theory]
+    [InlineData("[No answer from site contact]")]
+    [InlineData("[No Answer - left voicemail]")]
+    [InlineData("[no-answer after two calls]")]
+    public void Natural_language_no_answer_brackets_stay_text(string input)
+    {
+        var (text, filter, _) = Run(input);
+        Assert.False(filter.Refused);
+        Assert.Equal(input, text);
+    }
+
+    [Fact]
+    public void A_long_marker_bracket_is_removed_whole_split_at_any_point()
+    {
+        var marker = "[NO_ANSWER: " + string.Join(' ', Enumerable.Repeat("The provided sources do not cover this", 4)) + ".]";
+        Assert.True(marker.Length > 120);
+        var whole = "Before " + marker + " after.";
+        for (var cut = 1; cut < whole.Length; cut++)
+        {
+            var (text, filter, _) = Run(whole[..cut], whole[cut..]);
+            Assert.True(filter.Refused, $"cut at {cut}");
+            Assert.Equal("Before  after.", text);
+        }
+    }
+
+    [Fact]
+    public void A_marker_bracket_that_never_closes_is_released_at_the_cap()
+    {
+        var input = "[NO_ANSWER: " + new string('x', 700);
+        var (text, filter, _) = Run(input);
+        Assert.False(filter.Refused);
+        Assert.Equal(input, text);
     }
 
     [Theory]

@@ -181,10 +181,11 @@ public class UsageStoreTests : IAsyncLifetime
 
         Assert.Equal((1, 0), (first, second));
         await using var connection = await _db.OpenConnectionAsync();
-        var rows = (await connection.QueryAsync("select id, status, completed_at, cost_usd, input_tokens from answer_usage"))
+        var rows = (await connection.QueryAsync("select id, status, completed_at, cost_usd, input_tokens, error_code from answer_usage"))
             .ToDictionary(r => (Guid)r.id);
         Assert.Equal("cancelled", rows[old.Id].status);
         Assert.Equal(Noon, new DateTimeOffset((DateTime)rows[old.Id].completed_at));
+        Assert.Equal("abandoned", rows[old.Id].error_code);
         Assert.Null(rows[old.Id].cost_usd);
         Assert.Equal("started", rows[recent.Id].status);
         Assert.Null(rows[recent.Id].completed_at);

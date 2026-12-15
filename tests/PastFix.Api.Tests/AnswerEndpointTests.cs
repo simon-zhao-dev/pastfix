@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -407,6 +408,75 @@ public class AnswerEndpointTests
 
         Assert.IsType<DoneEvent>(events[^1]);
         Assert.Equal("completed", Assert.Single(await UsageRowsAsync(factory)).Status);
+    }
+
+    [Fact]
+    public async Task A_response_that_cannot_be_written_leaves_the_row_cancelled_not_started()
+    {
+        // The endpoint has inserted the row and returned its stream, but writing the response fails before the first
+        // event (what a browser that left looks like). The stream never runs; the OnCompleted hook finishes the row.
+        var chat = new ScriptedChatClient(Text("never sent"), Finish("stop"));
+        await using var factory = new UnwritableResponseFactory { ScriptedChat = chat };
+        await factory.InitializeAsync();
+
+        try
+        {
+            using var response = await PostAsync(factory.CreateClient(), "dental-clinic", OutlookQuestion);
+            await response.Content.ReadAsStringAsync();
+        }
+        catch (Exception)
+        {
+            // The request is expected to break.
+        }
+
+        Assert.True(await Eventually(
+            async () => (await UsageRowsAsync(factory)).Count == 1 && (await UsageRowsAsync(factory))[0].Status == "cancelled",
+            TimeSpan.FromSeconds(5)), "row: " + string.Join(",", (await UsageRowsAsync(factory)).Select(r => r.Status)) + " calls " + chat.Calls.Count);
+        Assert.Empty(chat.Calls);
+    }
+
+    private sealed class UnwritableResponseFactory : ApiFactory
+    {
+        protected override void ReplaceServices(IServiceCollection services) =>
+            services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, BreakWritesFilter>();
+    }
+
+    private sealed class BreakWritesFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Path.Value!.EndsWith("/answers", StringComparison.Ordinal))
+                {
+                    var original = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>()!;
+                    context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>(new BrokenBody(original));
+                }
+
+                try
+                {
+                    await nextMiddleware();
+                }
+                catch (IOException)
+                {
+                    // Kestrel treats a write to a closed connection as an aborted request, not a server error;
+                    // the test server would rethrow it to the client and skip the completion callbacks.
+                }
+            });
+            next(app);
+        };
+    }
+
+    private sealed class BrokenBody(Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature inner)
+        : Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature
+    {
+        public Stream Stream => throw new IOException("The browser went away.");
+        public System.IO.Pipelines.PipeWriter Writer => throw new IOException("The browser went away.");
+        public Task StartAsync(CancellationToken cancellationToken = default) => throw new IOException("The browser went away.");
+        public Task CompleteAsync() => inner.CompleteAsync();
+        public void DisableBuffering() => inner.DisableBuffering();
+        public Task SendFileAsync(string path, long offset, long? count, CancellationToken cancellationToken = default) =>
+            throw new IOException("The browser went away.");
     }
 
     private static async Task<ApiFactory> StartAsync(ScriptedChatClient chat, TimeProvider? time = null)
