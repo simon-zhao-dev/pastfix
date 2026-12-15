@@ -13,10 +13,12 @@ public static class AnswerPrompt
 {
     /// <summary>
     /// The system message, with <c>{ClientName}</c> and <c>{ClientId}</c> to fill in. Nothing else varies, so the text
-    /// can be pinned and hashed. The example IDs (<c>AB-1234</c>, <c>runbook-id#section</c>) exist in no client, so the
-    /// prompt never carries a real ID that belongs to another client (a test checks).
+    /// can be pinned and hashed (line endings are normalised to LF, so it hashes the same on any checkout).
+    /// The example IDs (<c>AB-1234</c>, <c>runbook-id#section</c>) exist in no client, so the prompt never carries a real ID that belongs to another client (a test checks).
     /// </summary>
-    public const string SystemTemplate = """
+    public static readonly string SystemTemplate = Raw.Replace("\r\n", "\n");
+
+    private const string Raw = """
         You are PastFix, an assistant for IT support technicians at a managed service provider.
         You answer one question about one client, {ClientName} ({ClientId}), using only the sources in the user's message.
         The sources are that client's runbook sections and past tickets.
@@ -37,7 +39,7 @@ public static class AnswerPrompt
         """;
 
     // A document or the question must not be able to close its own tag or open a fake one.
-    private static readonly Regex Delimiter = new("<(/?(?:source|question))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Delimiter = new(@"<(?=\s*/?\s*(?:source|question))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static IReadOnlyList<ChatMessage> Build(ClientInfo client, IReadOnlyList<Source> sources, string question)
     {
@@ -72,7 +74,7 @@ public static class AnswerPrompt
         if (!string.IsNullOrEmpty(value)) builder.Append(' ').Append(name).Append("=\"").Append(Attribute(value)).Append('"');
     }
 
-    private static string Neutralize(string text) => Delimiter.Replace(text, "‹$1");
+    private static string Neutralize(string text) => Delimiter.Replace(text, "‹");
 
     private static string Attribute(string value) => Neutralize(value).Replace('"', '\'');
 }

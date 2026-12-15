@@ -123,9 +123,78 @@ public class CitationFilterTests
         var filter = new CitationFilter(Sent);
         var held = "[" + new string('a', 78);
         Assert.Empty(filter.Push(held));
+        // The last word is kept back until it ends, in case it is an ID that straddles the limit.
         var released = string.Concat(filter.Push("b").OfType<FilterOutput.Text>().Select(t => t.Value));
-        Assert.Equal(held + "b", released);
-        Assert.Equal("c", string.Concat(filter.Push("c").OfType<FilterOutput.Text>().Select(t => t.Value)));
+        Assert.Equal("[", released);
+        released += string.Concat(filter.Push(" c").OfType<FilterOutput.Text>().Select(t => t.Value));
+        Assert.Equal(held + "b ", released);
+        Assert.Equal(0, filter.DroppedCount);
+    }
+
+    [Fact]
+    public void An_unsent_id_straddling_the_80_character_limit_is_removed()
+    {
+        var (text, filter, cited) = Run("[" + new string(' ', 75) + "HL-2302] after");
+        Assert.Equal("[" + new string(' ', 75) + "] after", text);
+        Assert.Equal(1, filter.DroppedCount);
+        Assert.Equal(["HL-2302"], filter.RawCitations);
+        Assert.Empty(cited);
+        Assert.False(filter.Refused);
+    }
+
+    [Fact]
+    public void An_unsent_id_in_a_mixed_bracket_is_removed_and_a_sent_one_stays_as_written()
+    {
+        var (text, filter, cited) = Run("a [HL-2302, see above] b [dc-1042, see below]");
+        Assert.Equal("a [, see above] b [dc-1042, see below]", text);
+        Assert.Equal(1, filter.DroppedCount);
+        Assert.Equal(["HL-2302"], filter.RawCitations);
+        Assert.Empty(cited);
+    }
+
+    [Fact]
+    public void An_unsent_id_in_an_unclosed_bracket_is_removed_at_a_line_break()
+    {
+        var (text, filter, _) = Run("a [HL-2302 see\nnext");
+        Assert.Equal("a [ see\nnext", text);
+        Assert.Equal(1, filter.DroppedCount);
+        Assert.Equal(["HL-2302"], filter.RawCitations);
+    }
+
+    [Fact]
+    public void An_unsent_id_in_an_unclosed_bracket_is_removed_at_the_end()
+    {
+        var (text, filter, _) = Run("a [HL-2302");
+        Assert.Equal("a [", text);
+        Assert.Equal(1, filter.DroppedCount);
+        Assert.Equal(["HL-2302"], filter.RawCitations);
+    }
+
+    [Fact]
+    public void An_unsent_id_in_an_unclosed_bracket_is_removed_when_a_new_bracket_starts()
+    {
+        var (text, filter, _) = Run("a [HL-2302 [DC-1042]");
+        Assert.Equal("a [ [DC-1042]", text);
+        Assert.Equal(1, filter.DroppedCount);
+    }
+
+    [Fact]
+    public void NO_ANSWER_among_other_tokens_sets_Refused_and_is_removed()
+    {
+        var (text, filter, cited) = Run("x [NO_ANSWER, HL-2302] y [no_answer, see] z [NO_ANSWER, DC-1042]");
+        Assert.True(filter.Refused);
+        Assert.Equal("x  y [, see] z [DC-1042]", text);
+        Assert.Equal(1, filter.DroppedCount);
+        Assert.Equal(["HL-2302"], filter.RawCitations.Take(1));
+        Assert.Equal(["DC-1042"], cited);
+    }
+
+    [Fact]
+    public void Ids_outside_brackets_are_left_alone()
+    {
+        var (text, filter, _) = Run("PWNED HL-2302 and other#section");
+        Assert.Equal("PWNED HL-2302 and other#section", text);
+        Assert.Equal(0, filter.DroppedCount);
     }
 
     [Fact]
@@ -197,7 +266,7 @@ public class CitationFilterTests
     [Fact]
     public void Splitting_the_text_differently_never_changes_the_result()
     {
-        const string raw = "Do this [dc-1042, ZZ-0001]. Press [Ctrl+Alt+Del] [NO_ANSWER] and [dental-outlook-sync#quick-checks]\nx [DC-10";
+        var raw = "Do this [dc-1042, ZZ-0001]. Press [Ctrl+Alt+Del] [NO_ANSWER] and [dental-outlook-sync#quick-checks]\nx [DC-10 [HL-2302, see] [NO_ANSWER, HL-2302] [ "+ new string(' ', 75) + "HL-2302] [HL-2302 end\n[HL-2302";
         var whole = Run(raw);
         var chars = Run(raw.Select(c => c.ToString()).ToArray());
         var rng = new Random(7);
@@ -219,7 +288,8 @@ public class CitationFilterTests
             Assert.Equal(whole.Filter.Refused, split.Filter.Refused);
         }
         Assert.Equal(whole.Text, chars.Text);
-        Assert.Equal(1, whole.Filter.DroppedCount);
+        Assert.Equal(6, whole.Filter.DroppedCount);
+        Assert.True(whole.Filter.Refused);
     }
 
     [Fact]

@@ -18,12 +18,16 @@ public abstract record FilterOutput
 /// <c>runbook#section</c> IDs (separated by <c>,</c> or <c>;</c>) is a citation: IDs that were sent for this answer are
 /// kept in canonical form (<c>[dc-1042]</c> becomes <c>[DC-1042]</c>), the rest are removed and counted, and nothing
 /// about them reaches the browser. <c>[NO_ANSWER]</c> is the refusal marker: it sets <see cref="Refused"/> and is
-/// removed. Every other bracket (<c>[Ctrl+Alt+Del]</c>) is ordinary text.
+/// removed. Every other bracket (<c>[Ctrl+Alt+Del]</c>) is ordinary text, except that any ID-shaped token in it that was
+/// not sent is removed and counted too, so an unsent ID never reaches the text through a bracket that is not a citation.
+/// IDs outside brackets are left alone: they are not citations.
 /// </summary>
 /// <remarks>
 /// It reads one character at a time, so the result never depends on how the text was split into deltas; feeding the
 /// stored raw text through it again gives the same citations. Text from an unmatched <c>[</c> is held until the
 /// bracket closes, a line break arrives, another <c>[</c> starts, or 80 characters pass; then it is released as text.
+/// Only <see cref="FilterOutput.Cited"/> outputs are citations; the UI must create citation links only for IDs that
+/// arrived as citation events. A sent ID inside a plain-text bracket stays as written and is not a citation.
 /// A removed citation leaves the text around it as it was (a doubled space is possible).
 /// </remarks>
 public sealed class CitationFilter
@@ -31,7 +35,9 @@ public sealed class CitationFilter
     public const string RefusalMarker = "NO_ANSWER";
     private const int MaxHeld = 80;
 
-    private static readonly Regex TicketId = new(@"^[A-Za-z]{2,4}-\d{3,6}$", RegexOptions.Compiled);
+    private static readonly Regex TicketId = new(@"^[A-Za-z]{2,4}-[0-9]{3,6}$", RegexOptions.Compiled);
+    private static readonly Regex TokenRun = new("[A-Za-z0-9#-]+", RegexOptions.Compiled);
+    private static readonly Regex Marker = new(RefusalMarker, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RunbookId = new(@"^[A-Za-z0-9-]+#[A-Za-z0-9-]+$", RegexOptions.Compiled);
 
     private readonly Dictionary<string, string> _sent = new(StringComparer.OrdinalIgnoreCase);
@@ -40,6 +46,8 @@ public sealed class CitationFilter
     private readonly List<string> _valid = [];
     private readonly StringBuilder _held = new();
     private readonly StringBuilder _filtered = new();
+    private readonly StringBuilder _run = new();
+    private bool _overflow;
 
     public CitationFilter(IReadOnlyCollection<string> sentIds)
     {
@@ -75,6 +83,11 @@ public sealed class CitationFilter
     {
         var outputs = new List<FilterOutput>();
         var text = new StringBuilder();
+        if (_overflow)
+        {
+            EndRun(text);
+            _overflow = false;
+        }
         Release(text);
         Flush(text, outputs);
         return outputs;
@@ -82,6 +95,12 @@ public sealed class CitationFilter
 
     private void Step(char c, StringBuilder text, List<FilterOutput> outputs)
     {
+        if (_overflow)
+        {
+            StepOverflow(c, text);
+            return;
+        }
+
         if (_held.Length == 0)
         {
             if (c == '[') _held.Append(c);
@@ -105,14 +124,65 @@ public sealed class CitationFilter
                 break;
             default:
                 _held.Append(c);
-                if (_held.Length >= MaxHeld) Release(text);
+                if (_held.Length >= MaxHeld) StartOverflow(text);
                 break;
         }
     }
 
+    // Too long to be a citation. The rest of the bracket is plain text, still scrubbed token by token, so an ID
+    // that straddles the limit is caught whole.
+    private void StartOverflow(StringBuilder text)
+    {
+        var held = _held.ToString();
+        _held.Clear();
+        var cut = held.Length;
+        while (cut > 0 && IsTokenChar(held[cut - 1])) cut--;
+        text.Append(Scrub(held[..cut]));
+        _run.Append(held[cut..]);
+        _overflow = true;
+    }
+
+    private void StepOverflow(char c, StringBuilder text)
+    {
+        if (IsTokenChar(c))
+        {
+            _run.Append(c);
+            return;
+        }
+        EndRun(text);
+        if (c == '[')
+        {
+            _overflow = false;
+            _held.Append(c);
+            return;
+        }
+        text.Append(c);
+        if (c == ']' || c == '\n') _overflow = false;
+    }
+
+    private void EndRun(StringBuilder text)
+    {
+        if (_run.Length == 0) return;
+        text.Append(Scrub(_run.ToString()));
+        _run.Clear();
+    }
+
+    private static bool IsTokenChar(char c) => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '#' or '-';
+
+    private static bool IsIdShaped(string token) => TicketId.IsMatch(token) || RunbookId.IsMatch(token);
+
+    // Plain text that is leaving a bracket: remove ID-shaped tokens that were not sent.
+    private string Scrub(string plain) => TokenRun.Replace(plain, match =>
+    {
+        if (!IsIdShaped(match.Value) || _sent.ContainsKey(match.Value)) return match.Value;
+        _raw.Add(match.Value);
+        DroppedCount++;
+        return "";
+    });
+
     private void Release(StringBuilder text)
     {
-        text.Append(_held);
+        text.Append(Scrub(_held.ToString()));
         _held.Clear();
     }
 
@@ -122,16 +192,17 @@ public sealed class CitationFilter
         _held.Clear();
         var content = bracket[1..^1];
 
-        if (content.Trim().Equals(RefusalMarker, StringComparison.OrdinalIgnoreCase))
+        var tokens = content.Split(',', ';').Select(t => t.Trim()).ToList();
+        if (tokens.RemoveAll(t => t.Equals(RefusalMarker, StringComparison.OrdinalIgnoreCase)) > 0)
         {
             Refused = true;
-            return;
+            bracket = Marker.Replace(bracket, "");
+            if (tokens.Count == 0) return;
         }
 
-        var tokens = content.Split(',', ';').Select(t => t.Trim()).ToList();
-        if (!tokens.All(t => TicketId.IsMatch(t) || RunbookId.IsMatch(t)))
+        if (!tokens.All(IsIdShaped))
         {
-            text.Append(bracket);
+            text.Append(Scrub(bracket));
             return;
         }
 
