@@ -60,7 +60,7 @@ after results are seen, and the keyword gates are never lowered.
 
 ## Results for milestone 1
 
-Measured on December 13, 2026 with the settings above, which were committed in `17bc315` before either run.
+Measured on December 13, 2026 with the settings above, which were committed in `31d9ea6` before either run.
 Nothing was changed or re-run after. Each cell is hit@1 / hit@3.
 
 | Questions | Keyword | nomic (reference): embeddings only | nomic: hybrid | text-embedding-3-small: embeddings only | text-embedding-3-small: hybrid | qwen3-embedding-8b: embeddings only | qwen3-embedding-8b: hybrid |
