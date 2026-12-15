@@ -4,8 +4,9 @@
 pick a client, ask a question in plain language, and get an answer with citations from that client's runbooks
 and past tickets.
 
-> Status: early. Milestone 1 (the backend) is done (`v0.1.0`); milestone 2 (the assistant) is next. A public demo URL
-> will be added in milestone 3.
+> Status: early. Milestone 1 (the backend) is done (`v0.1.0`); milestone 2 (the assistant: cited answers over SSE
+> and the Angular app) is built and its evaluation is published below. A public demo URL will be added in
+> milestone 3.
 
 ## Based on msp-runbook-mcp
 
@@ -23,7 +24,7 @@ and now evolve independently.
 
 - [x] **Milestone 1: the backend.** .NET API over the core library, exact ticket lookup, Postgres + pgvector,
       OpenRouter embeddings, golden questions running against the API in CI.
-- [ ] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
+- [x] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
 - [ ] **Milestone 3: live on Azure.** Public demo with rate limits and cost tracking.
 
 ## Hybrid settings for milestone 1
@@ -223,6 +224,17 @@ startup, so this works on a fresh clone and the database always matches the file
 loaded at startup; `dotnet run --project src/PastFix.Cli -- load` fills the database instead. If the database isn't
 running, the API stops at startup and says so.
 
+The Angular app is in `web/` (Node 24 and npm). With the API running:
+
+```bash
+cd web && npm install && npm start         # http://localhost:4200
+```
+
+`npm start` runs `ng serve` with `proxy.conf.json`, which forwards `/api` to the API, so the browser sees one origin.
+Pick a client, choose keyword or hybrid search, and ask a question: the answer streams in with citations that open
+the runbook section or ticket they point to. Answers need the OpenRouter key (see Secrets); without it the picker and
+search work, and the app says that answers are off. The app's own commands are in [`web/README.md`](web/README.md).
+
 Then try:
 
 ```bash
@@ -237,25 +249,63 @@ Tests:
 ```bash
 dotnet test                                # everything; needs Docker running
 dotnet test tests/PastFix.Core.Tests       # search core only; no Docker
+dotnet test tests/PastFix.Assistant.Tests  # answer prompt, filter, metrics and published results; no Docker
+cd web && npm test -- --no-watch           # the Angular unit tests
+cd web && npm run e2e                      # one Playwright flow; needs Docker
 ```
 
 The storage and API tests start their own Postgres container (Testcontainers), with a fresh database per test class,
-so they never touch your local `pastfix` database. The core tests read the files in `data/` and need no Docker.
+so they never touch your local `pastfix` database. The core and assistant tests need no Docker. No test calls a real
+chat model: they use a scripted one, and the end-to-end test runs the real API against it
+(`tests/PastFix.E2EHost`).
+
+**Contributing and CI:** CI has three jobs, all without secrets: `build-and-test` (.NET build and tests), `web` (lint,
+unit tests, build) and `e2e` (Playwright). Merge milestone branches with a **merge commit** (no squash, no rebase):
+the pre-registration commits (`31d9ea6`, `64ddb24`) must stay in the history of `main`, and
+`Preregistration_commit_is_in_this_history` fails if they don't.
 
 ## API
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/health` | Status, number of clients, search mode (`keyword` or `hybrid`) and embedding model (null in keyword mode) |
+| `GET /api/health` | `status`, `clients`, `searchMode` (the default, `keyword` or `hybrid`), `embeddingModel` (null in keyword mode), `searchModes` (the modes this server serves) and `answers` (false when no chat key is set) |
 | `GET /api/clients` | Client IDs and names |
 | `GET /api/clients/{clientId}/runbooks/search?q=&max=` | Ranked runbook sections for one client |
 | `GET /api/clients/{clientId}/runbooks/{runbookId}?section=` | Full text of a runbook or one section |
 | `GET /api/clients/{clientId}/tickets/search?q=&max=` | Past tickets that match a problem |
 | `GET /api/clients/{clientId}/tickets/{ticketId}` | Exact lookup of one ticket by ID |
+| `POST /api/clients/{clientId}/answers` | A cited answer from that client's runbooks and tickets, streamed as server-sent events. Body: `{ "question": "...", "mode": "keyword" \| "hybrid" }`; `mode` is optional (the server's default) |
+
+The search routes also accept `mode=keyword|hybrid`. Hybrid is available only when the server runs in hybrid mode.
 
 Errors use the standard problem format (RFC 7807): `400` for a missing or too long query (over 1,000 characters),
 an unknown client or an invalid ID; `404` for a ticket that doesn't exist in that client; `503` when hybrid search
 can't reach the embedding service. Hybrid search never falls back to keywords on its own: a 503 says so instead.
+
+### Answers
+
+`POST /api/clients/{clientId}/answers` is a POST read with `fetch`, not an `EventSource` GET: the browser can read
+a 400 or 503 problem response, nothing reconnects (and pays for a second answer) by itself, the question stays out of
+URLs and logs, and `AbortController.abort()` cancels. It returns `200 text/event-stream`, or a problem response before
+the stream starts: `400` for an unknown client, a missing or too long question (over 1,000 characters) or a bad
+`mode`; `503` when hybrid embeddings are unavailable or answers are off (no chat key). Each event has an `event:`
+name and one line of JSON that also carries `type`:
+
+| Event | When | Data |
+| --- | --- | --- |
+| `sources` | First, once | `answerId`, `mode`, and `sources`: what was sent to the model (`id`, `kind` runbook or ticket, `title`, and `section` and `runbookId` or `ticketId`). No text |
+| `delta` | Repeatedly | `text`: answer text, already filtered |
+| `citation` | The first time each valid source is cited | `id` |
+| `usage` | Once, after the model finishes | `model`, `inputTokens`, `outputTokens`, `costUsd`, `costSource` (`openrouter` or `estimate`) |
+| `done` | Last, on success | `refused`, `truncated`, `droppedCitations`, `firstTokenMs`, `totalMs` |
+| `error` | Last, on failure | `code` (`model_unavailable`, `timeout` or `internal`) and a `message` that is safe to show |
+
+A stream ends with exactly one `done` or one `error`. Citations are `[DC-1042]` for a ticket and
+`[runbook-id#section]` for a runbook section. The server removes any citation that is not one of the sources it
+sent, and counts it in `droppedCitations`, so the app never shows one; `[NO_ANSWER]` is removed too, and `refused` is
+set. Each question stands alone (no chat history). Every answer writes one row to `answer_usage` with counts,
+cost and timings only, never the question or the answer. The model is set by `OpenRouter:ChatModel`; the OpenAPI
+contract is committed at `web/openapi/pastfix-api.json`.
 
 ### Search mode
 
@@ -276,6 +326,7 @@ planned for milestone 3, with the Azure deployment.
 ## Commands
 
 ```bash
+dotnet run --project src/PastFix.Cli -- eval-answers --dry-run                 # sources, prompt size, estimated cost; no key
 dotnet run --project src/PastFix.Cli -- load                                   # data/ into Postgres
 dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run         # what would be embedded
 dotnet run --project src/PastFix.Cli -- embed --model <slug>                   # needs the OpenRouter key
@@ -287,6 +338,10 @@ dotnet run --project src/PastFix.Cli -- embed --model <slug>                   #
 - **`embed`** brings one model's vectors up to date for every client and every golden question. Only text without a
   stored vector is sent, so a changed ticket costs one call. Before sending, it re-embeds three stored texts and stops
   if the model behind the name has changed. `--all` embeds everything again.
+- **`eval-answers`** is the milestone 2 answer evaluation. `--dry-run` shows every answer's sources, prompt size and
+  the estimated cost without sending anything. `--check` sends one message with the pinned routing and prints the
+  model, provider and cost. `--preregistration <commit>` is the real run: it needs the key and refuses unless the tree
+  is clean and the commit is a pushed ancestor with nothing frozen changed since. It was run once (see the results).
 - **Vectors are stored per model:** `data/clients/<id>/embeddings/<slug>.jsonl` and
   `tests/PastFix.Core.Tests/embeddings/<slug>/`. The slugs are `openai-text-embedding-3-small`,
   `qwen-qwen3-embedding-8b`, and `nomic-embed-text-v1.5`, msp-runbook-mcp's vectors, kept as a reference (they can't
@@ -294,8 +349,8 @@ dotnet run --project src/PastFix.Cli -- embed --model <slug>                   #
 
 ## Secrets
 
-The OpenRouter key is needed only for `embed` and for hybrid search. Keyword mode, `load` and every test run
-without it. Never commit it:
+The OpenRouter key is needed for `embed`, for hybrid search, for answers and for `eval-answers` (except
+`--dry-run`). Keyword search, `load`, the web app's search and every test run without it. Never commit it:
 
 ```bash
 dotnet user-secrets --project src/PastFix.Api set "OpenRouter:ApiKey" "<your key>"

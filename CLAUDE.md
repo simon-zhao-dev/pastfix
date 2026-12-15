@@ -21,17 +21,29 @@ app, milestone 3 public demo on Azure.
 - `src/PastFix.Storage`: Postgres + pgvector with Npgsql and Dapper. `Sql/NNN_*.sql` migrations (embedded, run by
   `SchemaMigrator`), `DataLoader` (data folder to database, one transaction) and `KnowledgeStore` (database to
   `ClientData`, in file order).
-- `src/PastFix.Cli`: the `embed` and `load` commands; it only parses arguments and reads settings.
+- `src/PastFix.Assistant`: the answer feature. `AnswerService` (prepare, then stream), `AnswerPrompt`,
+  `ChatGateway` (one call to the chat model, with the timeouts), `OpenRouterChatClient` (OpenRouter behind
+  `IChatClient`), `CitationFilter`, `AnswerEvent` (the SSE events), `ChatModels` and `AnswerSettings` (the pinned
+  values), `IAnswerUsageRecorder`. `Evaluation/` holds the answer evaluation (`AnswerEvalCommand`, `AnswerEvalRunner`,
+  `AnswerMetrics`, `Preregistration`). The usage recorder is `PostgresUsageRecorder` in the API project.
+- `src/PastFix.Cli`: the `embed`, `load` and `eval-answers` commands; it only parses arguments and reads settings.
 - `tests/PastFix.Core.Tests`: the copied core tests, including both golden-question sets. No Docker needed.
 - `tests/PastFix.Storage.Tests`: parity, isolation and pgvector-ranking tests against real Postgres (Testcontainers;
   needs Docker).
 - `tests/PastFix.TestSupport`: shared helpers (`TestData`, `QuestionFiles`, `KeywordRankings`, fake embedders,
   `TempDataFolder`, `PostgresDatabase`).
-- `tests/PastFix.Api.Tests`: endpoint tests and `ApiParityTests` (the API must rank exactly like the library).
+- `tests/PastFix.Api.Tests`: endpoint tests and `ApiParityTests` (the API must rank exactly like the library), the
+  answer endpoint tests, and `OpenApiContractTests` (the committed `web/openapi/pastfix-api.json`).
+- `tests/PastFix.Assistant.Tests`: prompt, citation filter, gateway, metrics and pre-registration tests, the
+  committed evaluation run (`answer-runs/`, `AnswerResultsTests`) and its question sets (`questions/`). No Docker.
+- `tests/PastFix.E2EHost`: the real API on Kestrel (port 5181) with a Testcontainers Postgres and a scripted chat
+  model, started by Playwright (`web/playwright.config.ts`). Needs Docker.
 - `data/`: synthetic demo data for 5 fictional clients. Stored vectors are kept per model, in
   `data/clients/<id>/embeddings/<slug>.jsonl` and `tests/PastFix.Core.Tests/embeddings/<slug>/` (paths come from
   `EmbeddingPaths`). The `nomic-embed-text-v1.5` set was made with Ollama in msp-runbook-mcp and is kept as a reference.
-- `web/`: Angular app (milestone 2). `docker-compose.yml`: local Postgres + pgvector (milestone 1).
+- `web/`: Angular 22 app (standalone components, signals, Vitest): `src/app/api` (generated types and the
+  answer-stream client), `pages`, `components`, `state`; `e2e/answer.spec.ts` is the one Playwright test;
+  `openapi/pastfix-api.json` is the API contract; `proxy.conf.json` sends `/api` to `:5180`. `docker-compose.yml`: local Postgres + pgvector (milestone 1).
 
 ## Commands
 
@@ -45,6 +57,12 @@ dotnet run --project src/PastFix.Api                 # http://localhost:5180; ne
 docker compose up -d                                  # local Postgres + pgvector
 dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run   # what would be embedded; no key
 dotnet run --project src/PastFix.Cli -- load      # migrate, then replace the database with data/ (all models)
+dotnet run --project src/PastFix.Cli -- eval-answers --dry-run   # sources, prompt size, estimated cost; no key
+dotnet run --project src/PastFix.Cli -- eval-answers --check     # one real call with the pinned routing; needs the key
+UPDATE_OPENAPI=1 dotnet test --filter OpenApiContractTests       # rewrite web/openapi/pastfix-api.json; review the diff
+cd web && npm install && npm start    # http://localhost:4200, proxies /api to the API (npm run generate:api runs first)
+cd web && npm test -- --no-watch      # Vitest; also: npm run lint, npm run build
+cd web && npm run e2e                 # Playwright; starts the E2E host and the dev server itself; needs Docker
 ```
 
 `embed` without `--dry-run` sends text to OpenRouter and needs `OpenRouter:ApiKey` in user-secrets (shared with the
@@ -52,7 +70,11 @@ API). It writes `data/clients/<id>/embeddings/<slug>.jsonl` and
 `tests/PastFix.Core.Tests/embeddings/<slug>/*.embeddings.jsonl`, reusing every vector whose text is unchanged.
 
 CI (`.github/workflows/ci.yml`) runs restore, a Release build, and `dotnet test` with detailed logging. It has no
-secrets.
+secrets, in three jobs: `build-and-test` (full history, because one test checks git ancestry), `web` (lint, test,
+build) and `e2e`.
+
+`eval-answers --preregistration <commit>` is the real evaluation run (161 model calls). It needs the key, a clean tree
+and the freeze commit on a pushed branch, and it is not to be run again for the committed model (see the rules).
 
 ## Architecture
 
@@ -80,6 +102,14 @@ secrets.
   heavily. Changing that text, `Tokenizer` or `Bm25Index` changes keyword rankings (see the rules below).
 - **Data folder:** `DataFolder.Resolve` uses the `DataPath` setting, or else walks up from the current or base
   directory to the nearest `data/clients.json`. That is how tests and `dotnet run` find the data from a clone.
+- **Answer flow:** `POST /api/clients/{clientId}/answers` (`AnswerEndpoints.cs`; body `question`, optional `mode`):
+  validate the body → client guard (`GetClient`) → pick the mode's knowledge base → `AnswerService.PrepareAsync`:
+  `RetrieveAsync` (4 runbook sections + 4 tickets + at most 2 tickets named by ID, this client only), then the
+  `answer_usage` row with status `started` → `AnswerPrompt` → `ChatGateway` (streams the model) → `CitationFilter`
+  (drops citations to anything not sent, counted; removes `[NO_ANSWER]`) → SSE events `sources`, `delta`, `citation`,
+  `usage`, then exactly one `done` or `error` → the usage row is finished (completed, cancelled or failed). Everything
+  that can be a problem response (400, 503) happens before the stream starts. No chat key: the API starts, answers
+  return 503 and `/api/health` has `answers: false`.
 - **Ticket IDs** (e.g. `DC-1042`) are not in the searched text; they go through `GetTicket`, an exact lookup.
 
 ## Tests
@@ -103,6 +133,15 @@ secrets.
   `ApiFactory.Hybrid()` uses stored question vectors. `ApiParityTests` and `ApiGoldenQuestionTests` cover both modes;
   question files are read from the repo through `QuestionFiles.Folder`.
 
+- The answer tests never call a real chat model: `ScriptedChatClient` (in `PastFix.TestSupport`) replaces `IChatClient`
+  in `ApiFactory`, the E2E host and the Assistant tests, and the API runs as "Testing". A fake `HttpMessageHandler`
+  covers `OpenRouterChatClient`. `AnswerIsolationTests` and `InjectionCaseTests` cover isolation and prompt injection.
+- `AnswerPreregistrationTests` pins the answer settings, the prompt (by SHA-256), the metrics and the gates.
+  `AnswerResultsTests` regenerates the published tables from the committed `answer-runs/.../results.jsonl` and checks
+  them, and checks the freeze commit is in the history (`Preregistration_commit_is_in_this_history`). Offline.
+- The `web` tests are Vitest unit tests (including the SSE parser); `npm run e2e` is one Playwright flow.
+- Run `dotnet test` with Docker running: the storage, API and E2E host tests start Postgres containers.
+
 ## Rules
 
 - **Client isolation is the core invariant.** Every query is scoped to one client and passes the client guard
@@ -111,6 +150,22 @@ secrets.
   Row-level security is planned for milestone 3 (it needs a separate application role; the test superuser bypasses it).
 - **Keyword results must stay identical** to msp-runbook-mcp for all 59 golden questions when storage or the API
   changes. Hybrid results are re-measured when the embedding model changes, with settings fixed before the first run.
+- **Client isolation applies to answers too.** The guard runs before retrieval, embedding or any call to OpenRouter;
+  sources, exact-ID ticket lookups and citations come only from the one client, and a citation to anything else is
+  dropped. `AnswerIsolationTests` must be extended with any new answer data path.
+- **No test calls a real chat model.** Use `ScriptedChatClient` and fake handlers. Only `eval-answers` (by hand,
+  with the key) talks to OpenRouter's chat endpoint.
+- **The answer evaluation is frozen at `64ddb24`.** The answer settings, prompt, retrieval limits, metrics, gates and
+  question sets (`Preregistration.FrozenPaths`: `src`, `data`, the golden question files, the committed embeddings,
+  `tests/PastFix.Assistant.Tests/questions`, `AnswerPreregistrationTests.cs`, the Assistant test project file,
+  `Directory.Build.props`, `PastFix.slnx`) must not change to improve a result. Changing any of them means a new
+  pre-registration commit and a new run, published as measured; the published numbers are never edited.
+- **Usage rows hold counts only:** `answer_usage` stores tokens, cost, timings and status, never the question or the
+  answer text, and has no foreign key to `clients`.
+- **Merge rule:** a milestone branch that carries a pre-registration commit is merged with a **merge commit only**
+  (`gh pr merge --merge`; no squash, no rebase), or the commit disappears from history and
+  `Preregistration_commit_is_in_this_history` fails. After merging, check that it is reachable from `main`:
+  `git merge-base --is-ancestor 64ddb24 origin/main`.
 - **Secrets:** the OpenRouter key lives in user-secrets locally (`OpenRouter:ApiKey`) and environment variables or
   Key Vault in production. Never in the repo. CI must not need it.
 - Raise test thresholds as quality improves; never lower them to make a change pass.
