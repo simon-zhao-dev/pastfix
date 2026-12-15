@@ -43,7 +43,8 @@ app, milestone 3 public demo on Azure.
   `EmbeddingPaths`). The `nomic-embed-text-v1.5` set was made with Ollama in msp-runbook-mcp and is kept as a reference.
 - `web/`: Angular 22 app (standalone components, signals, Vitest): `src/app/api` (generated types and the
   answer-stream client), `pages`, `components`, `state`; `e2e/answer.spec.ts` is the one Playwright test;
-  `openapi/pastfix-api.json` is the API contract; `proxy.conf.json` sends `/api` to `:5180`. `docker-compose.yml`: local Postgres + pgvector (milestone 1).
+  `openapi/pastfix-api.json` is the API contract; `proxy.conf.json` sends `/api` to `:5180`.
+- `docker-compose.yml`: local Postgres + pgvector (milestone 1).
 
 ## Commands
 
@@ -73,8 +74,10 @@ CI (`.github/workflows/ci.yml`) runs restore, a Release build, and `dotnet test`
 secrets, in three jobs: `build-and-test` (full history, because one test checks git ancestry), `web` (lint, test,
 build) and `e2e`.
 
-`eval-answers --preregistration <commit>` is the real evaluation run (161 model calls). It needs the key, a clean tree
-and the freeze commit on a pushed branch, and it is not to be run again for the committed model (see the rules).
+`eval-answers --preregistration <commit>` is the real evaluation run (161 model calls). It needs the key and the full
+40-character freeze hash, and refuses unless the working tree is clean (no untracked files, no stray ignored files in
+the frozen paths), the commit is an ancestor of HEAD and on a pushed remote-tracking branch, and no frozen file
+changed since it. It is not to be run again for the committed model (see the rules).
 
 ## Architecture
 
@@ -132,7 +135,6 @@ and the freeze commit on a pushed branch, and it is not to be run again for the 
   the real OpenRouter key) are never loaded; `Tests_never_see_the_real_OpenRouter_key` checks it.
   `ApiFactory.Hybrid()` uses stored question vectors. `ApiParityTests` and `ApiGoldenQuestionTests` cover both modes;
   question files are read from the repo through `QuestionFiles.Folder`.
-
 - The answer tests never call a real chat model: `ScriptedChatClient` (in `PastFix.TestSupport`) replaces `IChatClient`
   in `ApiFactory`, the E2E host and the Assistant tests, and the API runs as "Testing". A fake `HttpMessageHandler`
   covers `OpenRouterChatClient`. `AnswerIsolationTests` and `InjectionCaseTests` cover isolation and prompt injection.

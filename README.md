@@ -340,8 +340,9 @@ dotnet run --project src/PastFix.Cli -- embed --model <slug>                   #
   if the model behind the name has changed. `--all` embeds everything again.
 - **`eval-answers`** is the milestone 2 answer evaluation. `--dry-run` shows every answer's sources, prompt size and
   the estimated cost without sending anything. `--check` sends one message with the pinned routing and prints the
-  model, provider and cost. `--preregistration <commit>` is the real run: it needs the key and refuses unless the tree
-  is clean and the commit is a pushed ancestor with nothing frozen changed since. It was run once (see the results).
+  model, provider and cost. `--preregistration <commit>` is the real run: it takes the full 40-character hash of the freeze commit, needs
+  the key, and refuses unless the working tree is clean, the commit is an ancestor of HEAD and on a pushed
+  remote-tracking branch, and no frozen file has changed since. It was run once (see the results).
 - **Vectors are stored per model:** `data/clients/<id>/embeddings/<slug>.jsonl` and
   `tests/PastFix.Core.Tests/embeddings/<slug>/`. The slugs are `openai-text-embedding-3-small`,
   `qwen-qwen3-embedding-8b`, and `nomic-embed-text-v1.5`, msp-runbook-mcp's vectors, kept as a reference (they can't
