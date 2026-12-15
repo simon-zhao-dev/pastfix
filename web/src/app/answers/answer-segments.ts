@@ -52,20 +52,20 @@ function collapseRepeats(segments: Segment[]): Segment[] {
     if (/\n[ \t]*\n/.test(segment.text)) {
       shown.clear();
     }
-    out.push(dropped ? mendAfterDrop(out, segment.text) : segment);
+    out.push(dropped ? mendAfterDrop(out, segment.text, false) : segment);
     dropped = false;
   }
   if (dropped && out[out.length - 1]?.kind === 'text') {
-    out.push(mendAfterDrop(out, ''));
+    out.push(mendAfterDrop(out, '', true));
   }
   return out;
 }
 
 /**
  * Joins the text before a dropped chip and the text after it. The gap is closed only here: a space before a line
- * break, end of text or . , ; : goes, and two spaces become one. Returns the (merged) text segment.
+ * break, end of text or a word-ending . , ; : goes, and two spaces become one. Returns the (merged) text segment.
  */
-function mendAfterDrop(out: Segment[], next: string): Segment {
+function mendAfterDrop(out: Segment[], next: string, tail: boolean): Segment {
   const prev = out[out.length - 1];
   if (prev?.kind !== 'text') {
     return { kind: 'text', text: next };
@@ -73,7 +73,10 @@ function mendAfterDrop(out: Segment[], next: string): Segment {
   out.pop();
   let before = prev.text;
   let after = next;
-  if (/^[ \t]*(?:[.,;:]|\r?\n|$)/.test(after)) {
+  // Only punctuation that ends a word (as in tidyText), a line break, or the end of the block's text. Text that
+  // merely ends before another chip is not the end.
+  const closes = tail ? /^[ \t]*(?:[.,;:](?=\s|$)|\r?\n|$)/ : /^[ \t]*(?:[.,;:](?=\s|$)|\r?\n)/;
+  if (closes.test(after)) {
     before = before.replace(/[ \t]+$/, '');
     after = after.replace(/^[ \t]+/, '');
   } else if (/[ \t]$/.test(before)) {

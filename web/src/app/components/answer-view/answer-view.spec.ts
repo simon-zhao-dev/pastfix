@@ -100,4 +100,16 @@ describe('AnswerView', () => {
     chips[0].click();
     expect(cited).toEqual([ticket]);
   });
+
+  it('keeps text after a dropped repeat chip as written inside a refusal', () => {
+    const { el } = setup(
+      turn({
+        status: 'refused',
+        text: ' See [DC-1042] and [DC-1042] .env',
+        citations: new Set(['DC-1042']),
+      }),
+    );
+    expect(el.querySelectorAll('.refusal button.cite').length).toBe(1);
+    expect(el.querySelector('.refusal .text')!.textContent).toContain('and .env');
+  });
 });

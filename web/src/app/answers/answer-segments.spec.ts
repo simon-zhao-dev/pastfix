@@ -117,6 +117,18 @@ describe('toSegments spacing after a dropped repeat chip', () => {
     expect(texts('1. a [rb#quick]\n2. b [rb#quick]\n3. c [rb#quick]')).toEqual(['1. a ', '\n2. b\n3. c']);
   });
 
+  it('keeps technical text after a dropped chip as written', () => {
+    expect(texts('see [rb#quick] x [rb#quick] .env')).toEqual(['see ', ' x .env']);
+    expect(texts('a [rb#quick] b [rb#quick] .NET')).toEqual(['a ', ' b .NET']);
+  });
+
+  it('keeps a space before a kept chip that follows a dropped one', () => {
+    const segments = toSegments('a [rb#quick] x [rb#quick] [DC-1042] c', cited, sources);
+    expect(segments.map((s) => (s.kind === 'text' ? s.text : s.id))).toEqual(['a ', 'rb#quick', ' x ', 'DC-1042', ' c']);
+    const gap = toSegments('[rb#quick] a [rb#quick] [DC-1042] c', cited, sources);
+    expect(gap.map((s) => (s.kind === 'text' ? s.text : s.id))).toEqual(['rb#quick', ' a ', 'DC-1042', ' c']);
+  });
+
   it('leaves spacing around kept chips and other text alone', () => {
     expect(texts('a  b [rb#quick] c  d')).toEqual(['a  b ', ' c  d']);
   });
