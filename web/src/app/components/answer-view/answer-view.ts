@@ -22,6 +22,12 @@ export class AnswerView {
     return toSegments(turn.text, turn.citations, turn.sources);
   });
   protected readonly refusal = computed(() => refusalSentence(this.turn().text));
+  protected choose(event: Event, source: SourceRef): void {
+    // Safari doesn't focus a button on click; the page returns focus to the opener, so make it the focused element.
+    (event.currentTarget as HTMLElement).focus();
+    this.cite.emit(source);
+  }
+
   protected readonly label = sourceLabel;
   protected readonly ariaLabel = sourceAriaLabel;
 }

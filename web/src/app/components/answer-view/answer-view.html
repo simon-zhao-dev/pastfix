@@ -9,14 +9,14 @@
           <p class="text">{{ refusal() }}</p>
         }
         <p class="searched">Sources searched:</p>
-        <app-source-list [sources]="turn().sources" />
+        <app-source-list [sources]="turn().sources" (open)="cite.emit($event)" />
       </div>
     }
     @default {
       <p class="text">
         @for (segment of segments(); track $index) {
           @if (segment.kind === 'citation') {
-            <button type="button" class="cite" [attr.aria-label]="ariaLabel(segment.source)" (click)="cite.emit(segment.source)">
+            <button type="button" class="cite" [attr.aria-label]="ariaLabel(segment.source)" (click)="choose($event, segment.source)">
               {{ label(segment.source) }}
             </button>
           } @else {
@@ -38,7 +38,7 @@
       }
       @if (turn().sources.length > 0) {
         <p class="searched">Sources sent to the model:</p>
-        <app-source-list [sources]="turn().sources" [cited]="turn().citations" />
+        <app-source-list [sources]="turn().sources" [cited]="turn().citations" (open)="cite.emit($event)" />
       }
     }
   }

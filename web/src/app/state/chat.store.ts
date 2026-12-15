@@ -29,10 +29,11 @@ export interface Turn {
 @Injectable()
 export class ChatStore {
   private readonly session = inject(SessionStore);
-  private clientId: string | null = null;
   private controller: AbortController | null = null;
   private nextId = 1;
 
+  /** The client this chat is about; the citation panel loads its sources for exactly this client. */
+  readonly clientId = signal<string | null>(null);
   readonly turns = signal<Turn[]>([]);
   readonly openSource = signal<SourceRef | null>(null);
   readonly current = computed(() => this.turns().at(-1) ?? null);
@@ -43,12 +44,12 @@ export class ChatStore {
   }
 
   setClient(clientId: string): void {
-    if (clientId === this.clientId) {
+    if (clientId === this.clientId()) {
       return;
     }
     this.controller?.abort();
     this.controller = null;
-    this.clientId = clientId;
+    this.clientId.set(clientId);
     this.turns.set([]);
     this.openSource.set(null);
   }
@@ -56,7 +57,7 @@ export class ChatStore {
   /** Asks one question with the search mode chosen right now. Resolves when the answer has ended. */
   async ask(question: string): Promise<void> {
     const text = question.trim();
-    const clientId = this.clientId;
+    const clientId = this.clientId();
     if (!text || !clientId || this.isStreaming()) {
       return;
     }

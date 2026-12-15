@@ -16,3 +16,6 @@ export type SearchMode = HealthResponse['searchMode'];
 export type AnswerEvent = Schemas['AnswerEvent'];
 export type SourceRef = Schemas['SourceRef'];
 export type UsageEvent = Schemas['AnswerEventUsageEvent'];
+export type SectionResult = Schemas['SectionResult'];
+export type Ticket = Schemas['Ticket'];
+export type ProblemDetails = Schemas['ProblemDetails'];
