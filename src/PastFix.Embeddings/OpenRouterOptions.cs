@@ -15,6 +15,9 @@ public sealed class OpenRouterOptions
     /// <summary>The slug of one of <see cref="OpenRouterModels.All"/>, such as "openai-text-embedding-3-small".</summary>
     public string EmbeddingModel { get; set; } = "";
 
+    /// <summary>The slug of one of ChatModels in PastFix.Assistant (set in the API; empty when answers are off).</summary>
+    public string ChatModel { get; set; } = "";
+
     /// <summary>How long one embedding call may take before search reports the service as unavailable.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 }
