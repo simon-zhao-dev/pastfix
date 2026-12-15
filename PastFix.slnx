@@ -11,6 +11,7 @@
     <Project Path="tests/PastFix.Core.Tests/PastFix.Core.Tests.csproj" />
     <Project Path="tests/PastFix.Api.Tests/PastFix.Api.Tests.csproj" />
     <Project Path="tests/PastFix.Assistant.Tests/PastFix.Assistant.Tests.csproj" />
+    <Project Path="tests/PastFix.E2EHost/PastFix.E2EHost.csproj" />
     <Project Path="tests/PastFix.Embeddings.Tests/PastFix.Embeddings.Tests.csproj" />
     <Project Path="tests/PastFix.Storage.Tests/PastFix.Storage.Tests.csproj" />
     <Project Path="tests/PastFix.TestSupport/PastFix.TestSupport.csproj" />

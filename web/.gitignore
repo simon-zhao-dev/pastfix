@@ -45,3 +45,7 @@ Thumbs.db
 
 # Generated from openapi/pastfix-api.json by npm run generate:api
 /src/app/api/schema.d.ts
+
+# Playwright (npm run e2e)
+/playwright-report
+/test-results

@@ -64,6 +64,10 @@
             "development": {
               "buildTarget": "pastfix-web:build:development",
               "proxyConfig": "proxy.conf.json"
+            },
+            "e2e": {
+              "buildTarget": "pastfix-web:build:development",
+              "proxyConfig": "proxy.e2e.conf.json"
             }
           },
           "defaultConfiguration": "development"
