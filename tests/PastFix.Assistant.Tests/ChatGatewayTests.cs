@@ -74,18 +74,15 @@ public sealed class ChatGatewayTests
     public async Task Times_come_from_the_time_provider()
     {
         var time = new FakeTimeProvider();
-        var client = new ScriptedChatClient(ScriptedChatClient.Text("x"));
-        var updates = new List<GatewayUpdate>();
+        var client = new ScriptedChatClient(
+            ScriptedChatClient.Delay(time, TimeSpan.FromSeconds(2)),
+            ScriptedChatClient.Text("x"),
+            ScriptedChatClient.Delay(time, TimeSpan.FromSeconds(3)));
 
-        await foreach (var update in Gateway(client, time).StreamAsync(Messages))
-        {
-            time.Advance(TimeSpan.FromSeconds(3));
-            updates.Add(update);
-        }
+        var finished = Assert.IsType<Finished>((await Collect(Gateway(client, time)))[^1]);
 
-        var finished = Assert.IsType<Finished>(updates[^1]);
-        Assert.Equal(TimeSpan.Zero, finished.FirstToken);
-        Assert.Equal(TimeSpan.FromSeconds(3), finished.Total);
+        Assert.Equal(TimeSpan.FromSeconds(2), finished.FirstToken);
+        Assert.Equal(TimeSpan.FromSeconds(5), finished.Total);
     }
 
     [Fact]
@@ -150,6 +147,22 @@ public sealed class ChatGatewayTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.True(client.WasCancelled);
+    }
+
+    [Fact]
+    public async Task A_cancellation_that_is_not_ours_is_not_reported_as_a_timeout()
+    {
+        var client = new ScriptedChatClient(ScriptedChatClient.Fail(new TaskCanceledException("client gave up")));
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() => Collect(Gateway(client)));
+    }
+
+    [Fact]
+    public async Task The_finish_reason_is_reported()
+    {
+        var client = new ScriptedChatClient(ScriptedChatClient.Text("x"), ScriptedChatClient.Finish("length"));
+
+        Assert.Equal("length", Assert.IsType<Finished>((await Collect(Gateway(client)))[^1]).FinishReason);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -178,7 +179,8 @@ public sealed class OpenRouterChatClientTests
     public async Task Cancelling_closes_the_response_and_is_not_wrapped()
     {
         var blocking = new BlockingStream(Encoding.UTF8.GetBytes(Sse(Chunk("Restart "))));
-        var (client, _) = ClientFor(Handler.Blocking(blocking));
+        var content = new DisposeTrackingContent(blocking);
+        var (client, _) = ClientFor(Handler.Blocking(content));
         using var cts = new CancellationTokenSource();
         var received = new List<string>();
 
@@ -193,7 +195,33 @@ public sealed class OpenRouterChatClientTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(["Restart "], received);
-        Assert.True(blocking.Disposed, "the response stream must be closed so the connection ends");
+        Assert.True(content.Disposed, "the response must be disposed so the connection ends");
+    }
+
+    [Fact]
+    public async Task A_connection_error_while_opening_the_body_is_a_model_exception()
+    {
+        var (client, _) = ClientFor(Handler.Failing(() => new ThrowingContent(new HttpRequestException("reset"))));
+
+        await Assert.ThrowsAsync<ChatModelException>(() => Collect(client));
+    }
+
+    [Fact]
+    public async Task An_error_that_is_null_is_not_an_error()
+    {
+        var (client, _) = ClientFor(Handler.Stream(Sse(
+            "data: " + JsonSerializer.Serialize(new { error = (object?)null, id = "gen-1", choices = new[] { new { delta = new { content = "ok" } } } }),
+            "data: [DONE]")));
+
+        Assert.Equal("ok", string.Concat((await Collect(client)).Select(u => u.Text)));
+    }
+
+    [Fact]
+    public async Task A_length_finish_reason_is_passed_on()
+    {
+        var (client, _) = ClientFor(Handler.Stream(Sse(Chunk("cut", "length"), "data: [DONE]")));
+
+        Assert.Equal(ChatFinishReason.Length, (await Collect(client))[^1].FinishReason);
     }
 
     [Fact]
@@ -210,15 +238,40 @@ public sealed class OpenRouterChatClientTests
     [Fact]
     public void Only_the_known_slug_is_a_chat_model()
     {
-        Assert.Same(ChatModels.MistralSmall32, ChatModels.ForSlug(ChatModels.MistralSmall32.Slug));
-        Assert.Throws<InvalidOperationException>(() => ChatModels.ForSlug("gpt-5"));
+        Assert.Same(ChatModels.MistralSmall32, ChatModels.ForName("mistralai/mistral-small-3.2-24b-instruct"));
+        Assert.Equal("mistral-small-3.2-24b-instruct", ChatModels.MistralSmall32.Slug);
+        var ex = Assert.Throws<InvalidOperationException>(() => ChatModels.ForName("gpt-5"));
+        Assert.Contains("mistralai/mistral-small-3.2-24b-instruct", ex.Message);
+    }
+
+    /// <summary>Content that records when the response (which owns it) is disposed; the reader's own stream can't show that.</summary>
+    private sealed class DisposeTrackingContent(Stream stream) : StreamContent(stream)
+    {
+        public bool Disposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class ThrowingContent(Exception exception) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.FromException(exception);
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) => Task.FromException<Stream>(exception);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private sealed class BlockingStream(byte[] first) : Stream
     {
         private bool _gaveFirst;
-
-        public bool Disposed { get; private set; }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
@@ -235,12 +288,6 @@ public sealed class OpenRouterChatClientTests
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        protected override void Dispose(bool disposing)
-        {
-            Disposed = true;
-            base.Dispose(disposing);
-        }
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -268,13 +315,15 @@ public sealed class OpenRouterChatClientTests
         public static Handler Answer(HttpStatusCode status, string json) =>
             new(() => new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
 
-        public static Handler Blocking(Stream stream) =>
+        public static Handler Blocking(HttpContent content) =>
             new(() =>
             {
-                var content = new StreamContent(stream);
                 content.Headers.ContentType = new("text/event-stream");
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
             });
+
+        public static Handler Failing(Func<HttpContent> content) =>
+            new(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = content() });
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {

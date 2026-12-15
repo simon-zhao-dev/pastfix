@@ -82,18 +82,18 @@ public sealed class OpenRouterChatClient : IChatClient
         {
             if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var body = await ReadBodyAsync(response, cancellationToken);
                 throw new ChatModelException($"OpenRouter returned {(int)response.StatusCode}: {ErrorDetailFromBody(body)}");
             }
 
             // OpenRouter can report an error with status 200 as a plain JSON body instead of a stream.
             if (response.Content.Headers.ContentType?.MediaType == "application/json")
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var body = await ReadBodyAsync(response, cancellationToken);
                 throw new ChatModelException($"OpenRouter returned {(int)response.StatusCode}: {ErrorDetailFromBody(body)}");
             }
 
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken));
+            using var reader = new StreamReader(await OpenStreamAsync(response, cancellationToken));
 
             string? responseId = null, modelId = null, provider = null;
             ChatFinishReason? finish = null;
@@ -132,7 +132,7 @@ public sealed class OpenRouterChatClient : IChatClient
                         throw new ChatModelException("OpenRouter sent a chunk that isn't a JSON object.");
                     }
 
-                    if (root.TryGetProperty("error", out var error))
+                    if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
                     {
                         throw new ChatModelException($"OpenRouter reported an error: {ErrorDetail(error)}");
                     }
@@ -223,6 +223,30 @@ public sealed class OpenRouterChatClient : IChatClient
         // The HttpClient belongs to whoever passed it in.
     }
 
+    private static async Task<string> ReadBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await response.Content.ReadAsStringAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            throw new ChatModelException("OpenRouter's connection dropped before it answered.", ex);
+        }
+    }
+
+    private static async Task<Stream> OpenStreamAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await response.Content.ReadAsStreamAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            throw new ChatModelException("OpenRouter's connection dropped before it answered.", ex);
+        }
+    }
+
     private static async Task<string?> ReadLineAsync(StreamReader reader, CancellationToken cancellationToken)
     {
         try
@@ -246,7 +270,7 @@ public sealed class OpenRouterChatClient : IChatClient
         try
         {
             using var json = JsonDocument.Parse(body);
-            if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("error", out var error))
+            if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
             {
                 return ErrorDetail(error);
             }

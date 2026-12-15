@@ -59,8 +59,10 @@ public sealed class ChatGateway(IChatClient client, ChatModel model, AnswerSetti
                         break;
                     }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+                    && (total.IsCancellationRequested || first.IsCancellationRequested))
                 {
+                    // Only our own timers count as a timeout; any other cancellation propagates as it is.
                     throw total.IsCancellationRequested
                         ? new ChatTimeoutException($"The answer took longer than {settings.TotalTimeout.TotalSeconds:0.#} seconds.")
                         : new ChatTimeoutException($"The model sent nothing within {settings.FirstTokenTimeout.TotalSeconds:0.#} seconds.");

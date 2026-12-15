@@ -30,6 +30,11 @@ public sealed class ScriptedChatClient(params ChatStep[] steps) : IChatClient
 
     public static ChatStep Fail(Exception exception) => new FailStep(exception);
 
+    /// <summary>Moves a fake clock forward, so a test can give the first token and the total different times.</summary>
+    public static ChatStep Delay(Microsoft.Extensions.Time.Testing.FakeTimeProvider time, TimeSpan by) => new DelayStep(time, by);
+
+    public static ChatStep Finish(string reason) => new FinishStep(reason);
+
     public static ChatStep WaitForCancel() => new WaitStep();
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -67,6 +72,12 @@ public sealed class ScriptedChatClient(params ChatStep[] steps) : IChatClient
                     update.AdditionalProperties["provider"] = "DeepInfra";
                     yield return update;
                     break;
+                case DelayStep d:
+                    d.Time.Advance(d.By);
+                    break;
+                case FinishStep fin:
+                    yield return new ChatResponseUpdate { Role = ChatRole.Assistant, ResponseId = GenerationId, FinishReason = new ChatFinishReason(fin.Reason) };
+                    break;
                 case FailStep f:
                     throw f.Exception;
                 case WaitStep:
@@ -100,6 +111,10 @@ public sealed class ScriptedChatClient(params ChatStep[] steps) : IChatClient
     private sealed record TextStep(string Text) : ChatStep;
 
     private sealed record UsageStep(int Input, int Output, decimal? Cost) : ChatStep;
+
+    private sealed record DelayStep(Microsoft.Extensions.Time.Testing.FakeTimeProvider Time, TimeSpan By) : ChatStep;
+
+    private sealed record FinishStep(string Reason) : ChatStep;
 
     private sealed record FailStep(Exception Exception) : ChatStep;
 
