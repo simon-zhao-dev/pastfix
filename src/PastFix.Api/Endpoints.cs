@@ -14,25 +14,31 @@ public static class Endpoints
 
         api.MapGet("/health", (SearchModes modes, SearchStatus status, AnswerAvailability answers) =>
             Results.Ok(new HealthResponse("ok", modes.For(null).Clients.Count, Name(status.Mode), status.EmbeddingModel,
-                modes.Available.Select(Name).ToList(), answers.Enabled)));
+                modes.Available.Select(Name).ToList(), answers.Enabled)))
+            .Produces<HealthResponse>();
 
-        api.MapGet("/clients", (SearchModes modes) => Results.Ok(modes.For(null).Clients));
+        api.MapGet("/clients", (SearchModes modes) => Results.Ok(modes.For(null).Clients))
+            .Produces<IReadOnlyList<ClientInfo>>();
 
         var client = api.MapGroup("/clients/{clientId}");
 
         client.MapGet("/runbooks/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
             BadQuery(q) ?? BadMode(mode, out var requested)
-            ?? Results.Ok(await modes.For(requested).SearchRunbooksAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)));
+            ?? Results.Ok(await modes.For(requested).SearchRunbooksAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
+            .Produces<IReadOnlyList<RunbookHit>>().ProducesProblem(400).ProducesProblem(503);
 
         client.MapGet("/runbooks/{runbookId}", (SearchModes modes, string clientId, string runbookId, string? section) =>
-            Results.Ok(modes.For(null).GetRunbookSection(clientId, runbookId, section)));
+            Results.Ok(modes.For(null).GetRunbookSection(clientId, runbookId, section)))
+            .Produces<SectionResult>().ProducesProblem(400).ProducesProblem(404);
 
         client.MapGet("/tickets/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
             BadQuery(q) ?? BadMode(mode, out var requested)
-            ?? Results.Ok(await modes.For(requested).FindSimilarTicketsAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)));
+            ?? Results.Ok(await modes.For(requested).FindSimilarTicketsAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
+            .Produces<IReadOnlyList<TicketHit>>().ProducesProblem(400).ProducesProblem(503);
 
         client.MapGet("/tickets/{ticketId}", (SearchModes modes, string clientId, string ticketId) =>
-            Results.Ok(modes.For(null).GetTicket(clientId, ticketId)));
+            Results.Ok(modes.For(null).GetTicket(clientId, ticketId)))
+            .Produces<Ticket>().ProducesProblem(400).ProducesProblem(404);
 
         return app;
     }

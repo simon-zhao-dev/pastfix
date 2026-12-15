@@ -30,6 +30,7 @@ public sealed record SourcesEvent(Guid AnswerId, string Mode, IReadOnlyList<Sour
 {
     public const string Name = "sources";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 
@@ -50,6 +51,7 @@ public sealed record DeltaEvent(string Text) : AnswerEvent
 {
     public const string Name = "delta";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 
@@ -58,6 +60,7 @@ public sealed record CitationEvent(string Id) : AnswerEvent
 {
     public const string Name = "citation";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 
@@ -67,6 +70,7 @@ public sealed record UsageEvent(string Model, int? InputTokens, int? OutputToken
 {
     public const string Name = "usage";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 
@@ -75,6 +79,7 @@ public sealed record DoneEvent(bool Refused, bool Truncated, int DroppedCitation
 {
     public const string Name = "done";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 
@@ -84,6 +89,7 @@ public sealed record ErrorEvent(string Code, string Message) : AnswerEvent
 {
     public const string Name = "error";
 
+    [JsonIgnore]
     public override string EventName => Name;
 }
 

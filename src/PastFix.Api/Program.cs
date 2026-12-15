@@ -11,6 +11,9 @@ builder.Services.AddAnswers();
 
 builder.Services.AddProblemDetails();
 
+// The OpenAPI document is the contract the Angular app generates its types from (web/openapi/pastfix-api.json).
+builder.Services.AddPastFixOpenApi();
+
 var allowedOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.WithOrigins(allowedOrigins).WithHeaders("Content-Type").WithMethods("GET", "POST")));
@@ -23,6 +26,7 @@ await KnowledgeBaseStartup.InitializeAsync(app);
 app.UseMiddleware<ErrorMapping>();
 app.UseCors();
 
+app.MapOpenApi();
 app.MapPastFixEndpoints();
 app.MapAnswerEndpoints();
 

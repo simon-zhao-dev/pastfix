@@ -13,4 +13,8 @@
     <ProjectReference Include="..\PastFix.Assistant\PastFix.Assistant.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+  </ItemGroup>
+
 </Project>

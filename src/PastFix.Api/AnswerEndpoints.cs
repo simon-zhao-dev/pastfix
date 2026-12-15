@@ -106,7 +106,12 @@ public static class AnswerEndpoints
 
             // 6 and 7. The stream, which always ends with done or error and finishes the usage row.
             return TypedResults.ServerSentEvents(Items(answers.StreamAsync(prepared, http.RequestAborted)));
-        });
+        })
+        // The handler returns IResult, so the document is told what the stream carries: the AnswerEvent union.
+        .Accepts<AnswerRequest>("application/json")
+        .Produces<AnswerEvent>(StatusCodes.Status200OK, "text/event-stream")
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return app;
     }
