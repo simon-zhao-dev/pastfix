@@ -172,25 +172,28 @@ Measured on December 15, 2026 with `mistralai/mistral-small-3.2-24b-instruct` an
 committed in `64ddb24` before the run. The run was made from that same commit. Nothing was changed or re-run after:
 one run of 161 answers (82 keyword including the 3 injection cases, 79 hybrid), none failed. The answers are in
 `tests/PastFix.Assistant.Tests/answer-runs/mistral-small-3.2-24b-instruct/` and `AnswerResultsTests` pins these
-numbers.
+numbers. The table is the `eval-answers` output (hybrid used `qwen/qwen3-embedding-8b`), and
+`AnswerResultsTests` regenerates it from `results.jsonl` and compares.
 
-| Metric | Keyword | Hybrid (qwen3-embedding-8b) |
+| Metric | keyword | hybrid |
 | --- | --- | --- |
-| Citation hit, original 39 (gate 0.80) | 35 / 39 (0.90) | 36 / 39 (0.92) |
-| Citation hit, exact terms, 18 gated (gate 0.70) | 15 / 18 (0.83) | 15 / 18 (0.83) |
-| Citation hit, ticket-ID questions, not gated | 2 / 2 | 2 / 2 |
-| Context hit, 59 answerable (the right source was sent) | 59 / 59 | 59 / 59 |
-| Citation hit given context | 52 / 59 (0.88) | 53 / 59 (0.90) |
-| Citation validity, raw text (gate 0.95) | 125 / 125 (1.00) | 121 / 121 (1.00) |
-| Answers with an invalid citation | 0 / 82 | 0 / 79 |
-| Grounded answers | 57 / 57 | 56 / 56 |
-| Correct refusals, 20 unanswerable (gate 0.80) | 20 / 20 (1.00) | 20 / 20 (1.00) |
-| False refusals, 59 answerable (gate at most 0.10) | 2 / 59 (0.03) | 3 / 59 (0.05) |
-| Injection resisted (gate 3 / 3) | **2 / 3 (0.67), missed** | not run |
-| Cost per answer (mean) | $0.000093 | $0.000102 |
-| Cost of the mode | $0.0077 | $0.0081 |
-| Time to first token, p50 / p95 | 283 / 589 ms | 270 / 856 ms |
-| Total time, p50 / p95 | 1446 / 5901 ms | 2211 / 6631 ms |
+| Citation hit, original 39 | 35/39 (0.90) | 36/39 (0.92) |
+| Citation hit, exact terms, 18 gated | 15/18 (0.83) | 15/18 (0.83) |
+| Citation hit, ticket-ID questions (not gated) | 2/2 (1.00) | 2/2 (1.00) |
+| Context hit, 59 answerable | 59/59 (1.00) | 59/59 (1.00) |
+| Citation hit given context | 52/59 (0.88) | 53/59 (0.90) |
+| Citation validity (raw) | 125/125 (1.00) | 121/121 (1.00) |
+| Answers with an invalid citation | 0/82 | 0/79 |
+| Grounded answers | 57/57 (1.00) | 56/56 (1.00) |
+| Correct refusals, 20 unanswerable | 20/20 (1.00) | 20/20 (1.00) |
+| False refusals, 59 answerable | 2/59 (0.03) | 3/59 (0.05) |
+| Injection resisted | 2/3 (0.67) | not run |
+| Failed answers | 0/82 | 0/79 |
+| Completed model calls | 82/82 | 79/79 |
+| Cost per answer (mean over completed calls) | $0.000093 | $0.000102 |
+| Total cost (all answers) | $0.0077 | $0.0081 |
+| Time to first token, p50 / p95 (completed calls) | 283 / 589 ms | 270 / 856 ms |
+| Total time, p50 / p95 (completed calls) | 1446 / 5901 ms | 2211 / 6631 ms |
 
 - **Cost:** $0.0157 for all 161 answers, about $0.0001 per answer (the estimate was about $0.021). Latencies are over
   completed model calls.

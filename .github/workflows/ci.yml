@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The answer evaluation checks that the pre-registration commit is an ancestor of HEAD, so it needs the history.
+          # AnswerResultsTests.Preregistration_commit_is_in_this_history runs git merge-base --is-ancestor, so it needs the full history.
           fetch-depth: 0
 
       - uses: actions/setup-dotnet@v4
