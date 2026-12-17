@@ -57,6 +57,16 @@ public static class Database
         }.ConnectionString;
 
     /// <summary>
+    /// Verified TLS (the server's certificate and host name) and SCRAM channel binding, as the demo's Neon strings need
+    /// (plan 5.4). Both are the strictest values, so they are set whatever the string had.
+    /// </summary>
+    public static string RequireVerifiedTls(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            SslMode = SslMode.VerifyFull, ChannelBinding = ChannelBinding.Require
+        }.ConnectionString;
+
+    /// <summary>
     /// Refuses a data source that goes through a transaction pooler. Migrations hold a session advisory lock, and a
     /// pooler may give the unlock to another server connection; use the database's direct host.
     /// </summary>

@@ -199,6 +199,82 @@ public class QuietDatabaseTests
     }
 
     [Fact]
+    public async Task Database_refusing_with_a_limit_error_falls_back_to_the_snapshot()
+    {
+        // Neon answers a suspended or over-quota compute with a server error (a PostgresException), not a refused socket.
+        // A login with a connection limit of 0 gets one from real Postgres: 53300, too_many_connections.
+        var (dir, logins, _) = await PrimedAsync();
+        File.Delete(Path.Combine(dir, StateFile.FileName));
+        File.Delete(Path.Combine(dir, StateFile.FileName + ".prev"));
+        var chat = new ScriptedChatClient(Text("never sent"));
+        await using var factory = new DemoApiFactory
+        {
+            StateDir = dir, Logins = logins, AppConnectionString = await LimitedLoginAsync(logins), ScriptedChat = chat
+        };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var health = await http.GetFromJsonAsync<HealthResponse>("/api/health");
+        var answer = await PostAsync(http, "dental-clinic", OutlookQuestion);
+
+        Assert.Equal((false, PauseReasons.DatabasePaused), (health!.Answers, health.PauseReason));
+        Assert.Equal("urn:pastfix:problem:database-paused", await ProblemType(answer));
+        Assert.Empty(chat.Calls);
+        await ReadEverythingAsync(http);
+        // The server refused: it was not counted as a touch or a wake.
+        var database = factory.Services.GetRequiredService<DatabaseActivity>();
+        Assert.Equal((0, null), (database.Wakes, database.LastTouch));
+    }
+
+    [Fact]
+    public async Task Login_check_refused_with_a_limit_error_pauses_answers_instead_of_stopping()
+    {
+        // A snapshot start whose login isn't recorded as checked: the check meets Neon's limit error.
+        var (dir, logins, loadId) = await PrimedAsync();
+        var chat = new ScriptedChatClient(Text("never sent"));
+        await using var factory = new DemoApiFactory
+        {
+            StateDir = dir, Logins = logins, LoadId = loadId, AppConnectionString = await LimitedLoginAsync(logins), ScriptedChat = chat
+        };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var health = await http.GetFromJsonAsync<HealthResponse>("/api/health");
+
+        Assert.Equal((false, PauseReasons.DatabasePaused), (health!.Answers, health.PauseReason));
+        await ReadEverythingAsync(http);
+    }
+
+    [Fact]
+    public async Task Database_that_does_not_exist_stays_fatal_even_with_a_snapshot()
+    {
+        // 3D000 is a setup mistake, not Neon resting: startup stops instead of serving a snapshot forever.
+        var (dir, logins, _) = await PrimedAsync();
+        var missing = new NpgsqlConnectionStringBuilder(logins.App) { Database = "pastfix_missing" }.ConnectionString;
+        await using var factory = new DemoApiFactory { StateDir = dir, Logins = logins, AppConnectionString = missing };
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("pastfix_missing", Messages(ex));
+    }
+
+    // A login the server refuses with 53300 at every connection (it never gets far enough to need a grant).
+    private static async Task<string> LimitedLoginAsync(DatabaseLogins logins)
+    {
+        var name = $"limited_{Guid.NewGuid():N}"[..20];
+        await using (var owner = new NpgsqlConnection(logins.Owner))
+        {
+            await owner.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                $"create role {name} login password 'limited' connection limit 0", owner);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        return new NpgsqlConnectionStringBuilder(logins.App) { Username = name, Password = "limited", Pooling = false }.ConnectionString;
+    }
+
+    [Fact]
     public async Task Privileged_login_on_a_snapshot_start_is_refused_at_startup()
     {
         // The state file is from a run as the app login; then the owner's string is pasted into ConnectionStrings:PastFix.

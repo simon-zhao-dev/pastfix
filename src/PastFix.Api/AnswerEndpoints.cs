@@ -12,10 +12,16 @@ namespace PastFix.Api;
 /// <see cref="ChatModels.All"/>) and <c>OpenRouter:ApiKey</c>. Without them the API still starts and searches; only
 /// answers are refused. An unknown model name is a configuration error that stops startup.
 /// </summary>
-/// <param name="Unavailable">Why answers are off, written to be shown; null when they are on.</param>
+/// <param name="Unavailable">Why answers are off, for the operator (the startup log); null when they are on.</param>
 public sealed record AnswerAvailability(ChatModel? Model, string? Unavailable)
 {
     public bool Enabled => Model is not null && Unavailable is null;
+
+    /// <summary>
+    /// What a visitor is told when answers are off. It names no setting: <see cref="Unavailable"/>, with the specifics,
+    /// goes to the startup log line only.
+    /// </summary>
+    public const string PublicDetail = "Answers are not configured on this server. Search works.";
 
     public static AnswerAvailability EnabledWith(ChatModel model) => new(model, null);
 
@@ -33,7 +39,8 @@ public sealed record AnswerAvailability(ChatModel? Model, string? Unavailable)
         return string.IsNullOrWhiteSpace(key)
             ? new AnswerAvailability(model,
                 "Answers need OpenRouter:ApiKey, which is not set on this server. Set the key (user-secrets locally, an "
-                + "environment variable or Key Vault in production) and restart the API. Search works without it.")
+                + "environment variable elsewhere, the app setting OpenRouter__ApiKey on App Service) and restart the API. "
+                + "Search works without it.")
             : EnabledWith(model);
     }
 }
@@ -99,7 +106,7 @@ public static class AnswerEndpoints
             // 2. Answers off, an update pending, or the database unreachable at startup. (The daily cap comes later.)
             if (!availability.Enabled)
             {
-                return Results.Problem(detail: availability.Unavailable, statusCode: StatusCodes.Status503ServiceUnavailable);
+                return Results.Problem(detail: AnswerAvailability.PublicDetail, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
             if (pauses.Current() is { Reason: not PauseReasons.DailyCap } paused)
@@ -196,7 +203,7 @@ public static class AnswerEndpoints
         var availability = services.GetRequiredService<AnswerAvailability>();
         return availability.Enabled
             ? availability.Model!
-            : throw new AnswersUnavailableException(availability.Unavailable!);
+            : throw new AnswersUnavailableException(AnswerAvailability.PublicDetail);
     }
 
     // The event name is the type name. The data is typed as the base record, so the JSON carries "type". The last event

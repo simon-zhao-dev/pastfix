@@ -75,6 +75,25 @@ public class SearchModeTests
     }
 
     [Theory]
+    [InlineData("Limits:AnswersPerHour", "0")]
+    [InlineData("Limits:ConcurrentAnswers", "-1")]
+    [InlineData("Limits:HybridPerHour", "0")]
+    [InlineData("Limits:RequestsPerMinute", "0")]
+    [InlineData("Limits:RequestsPerHour", "-5")]
+    [InlineData("Limits:CpuSecondsPerDay", "0")]
+    [InlineData("Limits:BytesOutPerDay", "0")]
+    public async Task A_limit_that_is_not_positive_fails_at_startup(string setting, string value)
+    {
+        await using var factory = new SettingsFactory(new() { [setting] = value });
+        await factory.InitializeAsync();
+
+        var message = Messages(Assert.ThrowsAny<Exception>(() => factory.CreateClient()));
+
+        Assert.Contains(setting, message);
+        Assert.Contains("positive", message);
+    }
+
+    [Theory]
     [InlineData("nomic-embed-text-v1.5")]
     [InlineData("")]
     [InlineData("text-embedding-3-large")]

@@ -16,6 +16,26 @@ public sealed class LimitSettings
 
     /// <summary>App Service F1's daily outbound data quota in bytes (165 MB); the soft quota guard acts at 80%.</summary>
     public long BytesOutPerDay { get; init; } = 165_000_000;
+
+    /// <summary>The <c>Limits:*</c> settings; every one must be positive, or startup stops.</summary>
+    public static LimitSettings From(IConfiguration config)
+    {
+        var settings = config.GetSection(SectionName).Get<LimitSettings>() ?? new LimitSettings();
+        var invalid = new (string Name, long Value)[]
+            {
+                (nameof(AnswersPerHour), settings.AnswersPerHour), (nameof(ConcurrentAnswers), settings.ConcurrentAnswers),
+                (nameof(HybridPerHour), settings.HybridPerHour), (nameof(RequestsPerMinute), settings.RequestsPerMinute),
+                (nameof(RequestsPerHour), settings.RequestsPerHour), (nameof(CpuSecondsPerDay), settings.CpuSecondsPerDay),
+                (nameof(BytesOutPerDay), settings.BytesOutPerDay),
+            }
+            .Where(s => s.Value <= 0)
+            .Select(s => $"{SectionName}:{s.Name} is {s.Value}")
+            .ToList();
+        return invalid.Count == 0
+            ? settings
+            : throw new InvalidOperationException(
+                $"{string.Join(", ", invalid)}. Every limit must be a positive number; leave a setting out for its default.");
+    }
 }
 
 /// <summary>Why a request was turned away. The values are the problem type suffixes.</summary>
@@ -327,8 +347,7 @@ public static class RateLimitSetup
 {
     public static IServiceCollection AddRateLimits(this IServiceCollection services)
     {
-        services.AddSingleton(sp => sp.GetRequiredService<IConfiguration>().GetSection(LimitSettings.SectionName).Get<LimitSettings>()
-            ?? new LimitSettings());
+        services.AddSingleton(sp => LimitSettings.From(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton<RejectionCounter>();
         services.AddSingleton<QuotaMeter>(sp => new QuotaMeter(sp.GetRequiredService<UsageLedger>()));
         services.AddSingleton<QuotaGuard>();

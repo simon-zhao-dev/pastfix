@@ -1,8 +1,8 @@
 namespace PastFix.Embeddings;
 
 /// <summary>
-/// The "OpenRouter" settings section. The key comes from user-secrets locally and from an environment variable or
-/// Key Vault in production, never from appsettings.json.
+/// The "OpenRouter" settings section. The key comes from user-secrets locally and from an environment variable
+/// elsewhere (on App Service, the app setting OpenRouter__ApiKey), never from appsettings.json.
 /// </summary>
 public sealed class OpenRouterOptions
 {

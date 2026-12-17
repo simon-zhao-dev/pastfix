@@ -44,7 +44,7 @@ public static partial class KnowledgeBaseStartup
         services.AddSingleton(sp =>
         {
             var config = sp.GetRequiredService<IConfiguration>();
-            return Database.CreateDataSource(ConnectionStringFrom(config), config.GetValue<bool>(Database.PoolerSetting));
+            return Database.CreateDataSource(AppConnectionString(config), config.GetValue<bool>(Database.PoolerSetting));
         });
         services.AddSingleton<DatabaseActivity>();
         services.AddSingleton(sp => StateDirectory.From(sp.GetRequiredService<IConfiguration>()));
@@ -66,7 +66,7 @@ public static partial class KnowledgeBaseStartup
             {
                 throw new InvalidOperationException(
                     "Search:Mode is hybrid, but OpenRouter:ApiKey is not set. Set the key (user-secrets locally, an "
-                    + "environment variable or Key Vault in production), or set Search:Mode=keyword.");
+                    + "environment variable elsewhere, the app setting OpenRouter__ApiKey on App Service), or set Search:Mode=keyword.");
             }
 
             var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenRouterEmbeddingGenerator));
@@ -88,7 +88,9 @@ public static partial class KnowledgeBaseStartup
         var config = app.Configuration;
         var mode = SearchOptions.From(config).Mode;
 
-        // Settings first, before the database: a hybrid setup without a key or with an unknown model stops here.
+        // Settings first, before the database: limits that aren't positive, and a hybrid setup without a key or with an
+        // unknown model, stop here.
+        app.Services.GetRequiredService<LimitSettings>();
         HybridSearchOptions? hybrid = null;
         if (mode == SearchMode.Hybrid)
         {
@@ -153,7 +155,7 @@ public static partial class KnowledgeBaseStartup
                 rows = await ReadDatabaseAsync(app, database, directory, hybrid, loadIdSetting, degraded, time, where, cancellationToken);
                 source = $"the {where}";
             }
-            catch (NpgsqlException ex) when (ex is not PostgresException)
+            catch (Exception ex) when (DatabaseActivity.IsUnreachable(ex))
             {
                 // Neon's compute may be used up for the month: search from the newest snapshot, answers paused.
                 if (hybrid is not null || NewestSnapshot(directory) is not { } fallback)
@@ -206,7 +208,7 @@ public static partial class KnowledgeBaseStartup
             {
                 await database.EnsureLoginCheckedAsync(cancellationToken);
             }
-            catch (NpgsqlException ex) when (ex is not PostgresException)
+            catch (Exception ex) when (DatabaseActivity.IsUnreachable(ex))
             {
                 // Checked by the recovery's first call instead; until then answers wait.
                 app.Logger.LogError("Could not reach the {Where} to check the login ({Message}); answers are paused.", where, ex.Message);
@@ -384,7 +386,7 @@ public static partial class KnowledgeBaseStartup
         {
             ledger.Seed(await database.RunAsync((source, ct) => UsageStore.StartupStateAsync(source, today, ct), cancellationToken));
         }
-        catch (NpgsqlException ex) when (ex is not PostgresException)
+        catch (Exception ex) when (DatabaseActivity.IsUnreachable(ex))
         {
             // The knowledge base came from the snapshot, but today's spend isn't known: answers wait for the database.
             app.Logger.LogError("Could not reach the {Where} to seed today's spend ({Message}); answers are paused.", where, ex.Message);
@@ -447,8 +449,8 @@ public static partial class KnowledgeBaseStartup
             : throw new InvalidOperationException($"{SchemaVersionSetting} is '{value}', which is not a schema version. The load command prints it.");
     }
 
-    // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
-    private static InvalidOperationException Unreachable(string where, NpgsqlException ex) =>
+    // The server wasn't reached (refused, unknown host or timed out), or it refused for a limit (IsUnreachable).
+    private static InvalidOperationException Unreachable(string where, Exception ex) =>
         new($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
 
     private static void DeleteQuietly(string path)
@@ -468,6 +470,16 @@ public static partial class KnowledgeBaseStartup
         {
             // Left for the system's temp cleanup.
         }
+    }
+
+    /// <summary>
+    /// The API's connection string as the data source uses it. With <c>Database:Pooler</c> on (the demo, through Neon's
+    /// pooled host) TLS is verified and channel binding required, whatever the string says (plan 5.4).
+    /// </summary>
+    public static string AppConnectionString(IConfiguration config)
+    {
+        var connectionString = ConnectionStringFrom(config);
+        return config.GetValue<bool>(Database.PoolerSetting) ? Database.RequireVerifiedTls(connectionString) : connectionString;
     }
 
     private static string ConnectionStringFrom(IConfiguration config)

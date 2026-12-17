@@ -315,7 +315,10 @@ public class AnswerEndpointTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("OpenRouter:ApiKey", await response.Content.ReadAsStringAsync());
+        // The public detail says nothing about the server's settings; the startup log line has the specifics.
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains(AnswerAvailability.PublicDetail, body);
+        Assert.DoesNotContain("OpenRouter", body);
         Assert.False(health!.Answers);
         Assert.Equal(HttpStatusCode.OK, search.StatusCode);
         Assert.Empty(await UsageRowsAsync(factory));

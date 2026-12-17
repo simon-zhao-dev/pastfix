@@ -106,6 +106,23 @@ public sealed class DatabaseActivity(
         }
     }
 
+    /// <summary>
+    /// Whether an error means "the database can't be reached right now" (search goes on from the snapshot, answers
+    /// pause, plan 6.5) rather than a setup mistake that must stop startup. No answer from the server at all (refused,
+    /// unknown host, timed out) counts, and so do the errors Neon sends when its compute is suspended or over a limit:
+    /// SQLSTATE class 08 (connection exception), class 53 (insufficient resources), 57P01 to 57P03 (shutting down,
+    /// can't connect now) and XX000 (Neon's "exceeded the compute time quota" and "endpoint is disabled"). A missing
+    /// database, a bad password, missing tables or privileges stay fatal.
+    /// </summary>
+    public static bool IsUnreachable(Exception ex) => ex switch
+    {
+        PostgresException pg => pg.SqlState.StartsWith("08", StringComparison.Ordinal)
+                                || pg.SqlState.StartsWith("53", StringComparison.Ordinal)
+                                || pg.SqlState is "57P01" or "57P02" or "57P03" or "XX000",
+        NpgsqlException or TimeoutException => true,
+        _ => false
+    };
+
     public void Pause() => _paused = true;
 
     public void Resume() => _paused = false;
@@ -128,9 +145,10 @@ public sealed class DatabaseActivity(
             Touched();
             return result;
         }
-        catch (PostgresException)
+        catch (PostgresException ex) when (!IsUnreachable(ex))
         {
-            // The server answered, so it is awake, even though the call failed.
+            // The server answered, so it is awake, even though the call failed. A refusal for a limit or a suspended
+            // compute (IsUnreachable) is not a touch: nothing ran, and it must not count as a wake.
             Touched();
             throw;
         }
