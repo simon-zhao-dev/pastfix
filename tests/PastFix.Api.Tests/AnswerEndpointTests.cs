@@ -568,8 +568,8 @@ public class AnswerEndpointTests
             return inner.StartAsync(start, cancellationToken);
         }
 
-        public Task FinishAsync(Guid answerId, AnswerFinished end, CancellationToken cancellationToken) =>
-            inner.FinishAsync(answerId, end, cancellationToken);
+        public Task FinishAsync(Guid answerId, string clientId, AnswerFinished end, CancellationToken cancellationToken) =>
+            inner.FinishAsync(answerId, clientId, end, cancellationToken);
     }
 
     private sealed class RefusingRecorder : IAnswerUsageRecorder
@@ -577,7 +577,7 @@ public class AnswerEndpointTests
         public Task StartAsync(AnswerStarted start, CancellationToken cancellationToken) =>
             throw new Npgsql.NpgsqlException("The database refused the connection.");
 
-        public Task FinishAsync(Guid answerId, AnswerFinished end, CancellationToken cancellationToken) =>
+        public Task FinishAsync(Guid answerId, string clientId, AnswerFinished end, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Never started.");
     }
 }

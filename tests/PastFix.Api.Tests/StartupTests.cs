@@ -59,7 +59,7 @@ public class StartupTests
             await UsageStore.StartAsync(dataSource, Start(old, now.AddMinutes(-11)));
             await UsageStore.StartAsync(dataSource, Start(recent, now.AddMinutes(-9)));
             await UsageStore.StartAsync(dataSource, Start(done, now.AddMinutes(-30)));
-            await UsageStore.FinishAsync(dataSource, done, new AnswerUsageEnd(
+            await UsageStore.FinishAsync(dataSource, done, "dental-clinic", new AnswerUsageEnd(
                 now.AddMinutes(-29), "failed", null, null, null, null, null, null, null, null, null, null, null, 5, "internal"));
         }
 

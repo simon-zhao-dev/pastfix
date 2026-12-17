@@ -116,7 +116,8 @@ public static class KnowledgeBaseStartup
                 hybrid is null ? "" : $" with {hybrid.Model.Name}",
                 answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        // The sweep's function or a table is missing: the schema was never applied.
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedFunction)
         {
             throw new InvalidOperationException(
                 $"The {where} has no PastFix tables. Load it with `{Database.LoadCommand}`, or set {LoadDataFolderSetting} to true.", ex);

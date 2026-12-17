@@ -16,6 +16,8 @@ public static class KnowledgeStore
     /// <summary>
     /// Every client with its runbooks and tickets. With <paramref name="model"/>, each client also gets that model's
     /// vectors (or none, if it has none); they're checked against the rows when the knowledge base is built.
+    /// One repeatable-read transaction, so the snapshot is consistent; it sets each client in turn, so it works for the
+    /// app role under row-level security as well as for the owner.
     /// </summary>
     public static async Task<IReadOnlyList<ClientData>> ReadAsync(
         NpgsqlDataSource dataSource, EmbeddingModel? model, CancellationToken cancellationToken = default)
@@ -31,7 +33,9 @@ public static class KnowledgeStore
         foreach (var client in clients)
         {
             // Every query below filters on this client's ID, taken from its own row. Nothing is shared across clients.
+            // Row-level security is the second layer: only this client's rows are visible until the next switch.
             var clientId = client.Id;
+            await Database.SetClientAsync(transaction, clientId, cancellationToken);
 
             var sections = (await Query<SectionRow>(
                     """

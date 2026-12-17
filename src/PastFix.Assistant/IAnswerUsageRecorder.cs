@@ -42,5 +42,6 @@ public interface IAnswerUsageRecorder
 {
     Task StartAsync(AnswerStarted start, CancellationToken cancellationToken);
 
-    Task FinishAsync(Guid answerId, AnswerFinished end, CancellationToken cancellationToken);
+    /// <param name="clientId">The guarded ID the row was started with: the row is found only under its own client.</param>
+    Task FinishAsync(Guid answerId, string clientId, AnswerFinished end, CancellationToken cancellationToken);
 }

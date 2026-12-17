@@ -17,10 +17,11 @@ public sealed class PostgresUsageRecorder(NpgsqlDataSource dataSource) : IAnswer
                 start.ChatModel, start.SourcesSent, start.ModelCalled),
             cancellationToken);
 
-    public Task FinishAsync(Guid answerId, AnswerFinished end, CancellationToken cancellationToken) =>
+    public Task FinishAsync(Guid answerId, string clientId, AnswerFinished end, CancellationToken cancellationToken) =>
         UsageStore.FinishAsync(
             dataSource,
             answerId,
+            clientId,
             new AnswerUsageEnd(
                 end.CompletedAt.ToUniversalTime(), Lower(end.Status), end.Provider, end.GenerationId,
                 end.Usage.InputTokens, end.Usage.OutputTokens, end.Usage.CostUsd,

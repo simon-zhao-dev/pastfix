@@ -325,7 +325,7 @@ public sealed class AnswerService
         var end = outcome.ToEnd(cancelled);
         try
         {
-            await _usage.FinishAsync(answer.AnswerId, end, CancellationToken.None);
+            await _usage.FinishAsync(answer.AnswerId, answer.Client.Id, end, CancellationToken.None);
         }
         catch (Exception ex)
         {

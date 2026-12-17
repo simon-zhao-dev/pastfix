@@ -24,6 +24,32 @@ public static class Database
         return builder.Build();
     }
 
+    /// <summary>
+    /// Begins a transaction in which row-level security shows only <paramref name="clientId"/>'s rows. The setting is
+    /// local to the transaction, so a pooled connection (or PgBouncer in transaction mode) never carries it further.
+    /// </summary>
+    public static async Task<NpgsqlTransaction> BeginClientTransactionAsync(
+        NpgsqlConnection connection, string clientId, CancellationToken cancellationToken = default)
+    {
+        var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await SetClientAsync(transaction, clientId, cancellationToken);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Switches an open transaction to <paramref name="clientId"/>, until the next switch or its end.</summary>
+    public static Task SetClientAsync(NpgsqlTransaction transaction, string clientId, CancellationToken cancellationToken = default) =>
+        transaction.Connection!.ExecuteAsync(new CommandDefinition(
+            "select set_config('pastfix.client_id', @clientId, true)", new { clientId }, transaction,
+            cancellationToken: cancellationToken));
+
     // What Pgvector.Dapper does, without its dependency on System.Data.SqlClient.
     private sealed class VectorHandler : SqlMapper.TypeHandler<Vector?>
     {
