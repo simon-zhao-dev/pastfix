@@ -25,6 +25,7 @@ public sealed class UsageRow
     public bool? Truncated { get; init; }
     public int? CitationsValid { get; init; }
     public int? CitationsDropped { get; init; }
+    public int? IdsRemoved { get; init; }
     public int? FirstTokenMs { get; init; }
     public int? TotalMs { get; init; }
     public string? ErrorCode { get; init; }
@@ -71,7 +72,7 @@ public static class AnswerRequests
                    generation_id as GenerationId, sources_sent as SourcesSent, model_called as ModelCalled,
                    input_tokens as InputTokens, output_tokens as OutputTokens, cost_usd as CostUsd,
                    cost_source as CostSource, refused, truncated, citations_valid as CitationsValid,
-                   citations_dropped as CitationsDropped, first_token_ms as FirstTokenMs, total_ms as TotalMs,
+                   citations_dropped as CitationsDropped, ids_removed as IdsRemoved, first_token_ms as FirstTokenMs, total_ms as TotalMs,
                    error_code as ErrorCode, completed_at as CompletedAt
             from answer_usage order by created_at, id
             """)).ToList();

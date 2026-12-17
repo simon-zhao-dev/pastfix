@@ -1,0 +1,3 @@
+.banner { margin: 0; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); color: var(--text); }
+.banner p { margin: 0 0 0.5rem; }
+progress { width: 100%; max-width: 20rem; }

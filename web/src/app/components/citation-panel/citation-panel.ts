@@ -2,6 +2,7 @@ import { HttpErrorResponse, httpResource } from '@angular/common/http';
 import { afterRenderEffect, Component, computed, ElementRef, inject, input, output, viewChild } from '@angular/core';
 import type { ProblemDetails, SectionResult, SourceRef, Ticket } from '../../api/api-client';
 import { apiUrl } from '../../api/api-url';
+import { ApiStatusStore } from '../../state/api-status.store';
 
 let nextId = 0;
 
@@ -27,13 +28,14 @@ export class CitationPanel {
    */
   readonly closed = output<boolean>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly status = inject(ApiStatusStore);
 
   protected readonly headingId = `citation-panel-heading-${nextId++}`;
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
 
   protected readonly ticket = httpResource<Ticket>(() => {
     const source = this.source();
-    return source.kind === 'ticket'
+    return source.kind === 'ticket' && !this.status.searchPaused()
       ? apiUrl('/api/clients/{clientId}/tickets/{ticketId}', {
           clientId: this.clientId(),
           ticketId: source.ticketId ?? source.id,
@@ -43,7 +45,7 @@ export class CitationPanel {
 
   protected readonly section = httpResource<SectionResult>(() => {
     const source = this.source();
-    if (source.kind !== 'runbook') {
+    if (source.kind !== 'runbook' || this.status.searchPaused()) {
       return undefined;
     }
     // A runbook source's ID is "runbook-id#section-slug"; the route takes the slug as ?section=.
@@ -58,6 +60,9 @@ export class CitationPanel {
   private readonly active = computed(() => (this.source().kind === 'ticket' ? this.ticket : this.section));
   protected readonly loading = computed(() => this.active().isLoading());
   protected readonly errorMessage = computed(() => {
+    if (this.status.searchPaused() && this.active().value() === undefined) {
+      return 'The demo is resting, so sources can not be opened right now.';
+    }
     const error = this.active().error();
     if (!error) {
       return null;

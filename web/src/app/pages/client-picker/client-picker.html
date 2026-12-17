@@ -4,9 +4,9 @@
 </header>
 
 <h2 id="clients-heading">Choose a client</h2>
-@if (session.clients.hasValue()) {
+@if (session.clientList(); as clients) {
   <ul aria-labelledby="clients-heading">
-    @for (client of session.clients.value(); track client.id) {
+    @for (client of clients; track client.id) {
       <li>
         <a [routerLink]="['/clients', client.id]">
           <strong>{{ client.name }}</strong>
@@ -17,10 +17,12 @@
       </li>
     }
   </ul>
-} @else if (session.clients.error()) {
+} @else if (session.clients.error() || session.status.state() === 'failed') {
   <p role="alert" class="error">
     The client list could not be loaded. Check that the API is running, then reload the page.
   </p>
+} @else if (session.status.state() === 'unreachable' || session.status.state() === 'waking') {
+  <p>The client list appears when the demo server is up.</p>
 } @else {
   <p>Loading clients…</p>
 }

@@ -19,7 +19,7 @@ public class UsageStoreTests : IAsyncLifetime
 
     private static AnswerUsageEnd End(decimal? cost = 0.00012345m, string status = "completed") =>
         new(Noon.AddSeconds(3), status, "DeepInfra", "gen-abc", 1200, 85, cost, cost is null ? null : "openrouter",
-            false, false, 2, 1, 640, 2900, null);
+            false, false, 2, 1, 640, 2900, null, IdsRemoved: 1);
 
     [Fact]
     public async Task Start_then_finish_round_trips_every_column()
@@ -35,7 +35,7 @@ public class UsageStoreTests : IAsyncLifetime
         }
 
         var end = End();
-        await UsageStore.FinishAsync(_db, start.Id, end);
+        await UsageStore.FinishAsync(_db, start.Id, start.ClientId, end);
 
         await using var check = await _db.OpenConnectionAsync();
         var row = await check.QuerySingleAsync("select * from answer_usage where id = @Id", start);
@@ -57,6 +57,7 @@ public class UsageStoreTests : IAsyncLifetime
         Assert.False(row.truncated);
         Assert.Equal(2, row.citations_valid);
         Assert.Equal(1, row.citations_dropped);
+        Assert.Equal(1, row.ids_removed);
         Assert.Equal(640, row.first_token_ms);
         Assert.Equal(2900, row.total_ms);
         Assert.Null(row.error_code);
@@ -67,7 +68,7 @@ public class UsageStoreTests : IAsyncLifetime
     {
         var start = Start();
         await UsageStore.StartAsync(_db, start);
-        await UsageStore.FinishAsync(_db, start.Id, End());
+        await UsageStore.FinishAsync(_db, start.Id, start.ClientId, End());
 
         await DataLoader.ReplaceAllAsync(_db, DataLoader.ReadDataFolder(LoadedDatabase.DataRoot));
 
@@ -76,26 +77,26 @@ public class UsageStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Cost_is_summed_by_client_and_time_window()
+    public async Task Cost_is_summed_since_a_time_with_a_reserve_per_running_answer()
     {
+        await Record("acme-dental", Noon.AddDays(-1), 4m); // before the window
         await Record("acme-dental", Noon, 0.5m);
         await Record("acme-dental", Noon.AddHours(1), 0.25m);
-        await Record("acme-dental", Noon.AddDays(1), 4m);
         await Record("bay-law", Noon, 2m);
         await Record("bay-law", Noon.AddMinutes(5), null); // no cost known: not counted
+        await UsageStore.StartAsync(_db, Start(clientId: "bay-law", at: Noon.AddMinutes(10))); // still running
+        await UsageStore.StartAsync(_db, Start(clientId: "bay-law", at: Noon.AddDays(-1))); // running, but before the window
 
-        var from = Noon;
-        var to = Noon.AddDays(1); // exclusive: the row at exactly `to` is outside
-        Assert.Equal(0.75m, await UsageStore.SumCostAsync(_db, "acme-dental", from, to));
-        Assert.Equal(2m, await UsageStore.SumCostAsync(_db, "bay-law", from, to));
-        Assert.Equal(2.75m, await UsageStore.SumCostAsync(_db, null, from, to));
-        Assert.Equal(0m, await UsageStore.SumCostAsync(_db, "acme-dental", Noon.AddYears(1), Noon.AddYears(2)));
+        // Every client: this is the daily cap's figure.
+        Assert.Equal(2.75m, await UsageStore.SumCostAsync(_db, Noon, reservePerRunning: 0m));
+        Assert.Equal(2.76m, await UsageStore.SumCostAsync(_db, Noon, reservePerRunning: 0.01m));
+        Assert.Equal(0m, await UsageStore.SumCostAsync(_db, Noon.AddYears(1), reservePerRunning: 0.01m));
 
         async Task Record(string clientId, DateTimeOffset at, decimal? cost)
         {
             var start = Start(clientId: clientId, at: at);
             await UsageStore.StartAsync(_db, start);
-            await UsageStore.FinishAsync(_db, start.Id, End(cost));
+            await UsageStore.FinishAsync(_db, start.Id, clientId, End(cost));
         }
     }
 
@@ -105,7 +106,7 @@ public class UsageStoreTests : IAsyncLifetime
         var start = Start();
         await UsageStore.StartAsync(_db, start);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => UsageStore.FinishAsync(_db, start.Id, End(status: "started")));
+        await Assert.ThrowsAsync<ArgumentException>(() => UsageStore.FinishAsync(_db, start.Id, start.ClientId, End(status: "started")));
 
         // The table's check constraint is the last line of defense, even for code that bypasses the store.
         await using var connection = await _db.OpenConnectionAsync();
@@ -124,7 +125,7 @@ public class UsageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Finishing_a_row_that_was_never_started_fails()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => UsageStore.FinishAsync(_db, Guid.NewGuid(), End()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UsageStore.FinishAsync(_db, Guid.NewGuid(), "acme-dental", End()));
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public class UsageStoreTests : IAsyncLifetime
         {
             "id", "client_id", "created_at", "completed_at", "status", "search_mode", "chat_model", "provider",
             "generation_id", "sources_sent", "model_called", "input_tokens", "output_tokens", "cost_usd", "cost_source",
-            "refused", "truncated", "citations_valid", "citations_dropped", "first_token_ms", "total_ms", "error_code",
+            "refused", "truncated", "citations_valid", "citations_dropped", "first_token_ms", "total_ms", "error_code", "ids_removed",
         }.Order().ToList();
         Assert.Equal(expected, columns);
     }

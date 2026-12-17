@@ -43,6 +43,9 @@
       @if (turn().status === 'error') {
         <p class="error" role="alert">{{ turn().errorMessage }}</p>
       }
+      @if (turn().searchInstead) {
+        <app-search-fallback [clientId]="clientId()" [question]="turn().question" (open)="cite.emit($event)" />
+      }
       @if (turn().truncated) {
         <p class="status">The answer was cut off at the length limit.</p>
       }

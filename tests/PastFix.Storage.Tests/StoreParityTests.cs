@@ -73,6 +73,28 @@ public class StoreParityTests(LoadedDatabase db) : IClassFixture<LoadedDatabase>
     }
 
     [Fact]
+    public async Task Every_load_records_a_new_load_id_with_the_data_digest()
+    {
+        var clients = DataLoader.ReadDataFolder(LoadedDatabase.DataRoot);
+
+        var first = await DataLoader.ReplaceAllAsync(db.DataSource, clients);
+        var second = await DataLoader.ReplaceAllAsync(db.DataSource, clients);
+
+        Assert.NotEqual(first.LoadId, second.LoadId);
+        Assert.Matches("^[0-9a-f]{64}$", first.DataSha256);
+        Assert.Equal(first.DataSha256, second.DataSha256); // same data, same digest
+        await using var connection = await db.DataSource.OpenConnectionAsync();
+        var newest = await connection.QuerySingleAsync<(Guid LoadId, string DataSha256)>(
+            "select load_id, data_sha256 from data_loads order by loaded_at desc limit 1");
+        Assert.Equal((second.LoadId, second.DataSha256), newest);
+
+        // Different data, different digest.
+        var fewer = await DataLoader.ReplaceAllAsync(db.DataSource, clients.Take(4).ToList());
+        Assert.NotEqual(first.DataSha256, fewer.DataSha256);
+        await DataLoader.ReplaceAllAsync(db.DataSource, clients);
+    }
+
+    [Fact]
     public async Task Every_committed_model_is_stored_for_every_client()
     {
         await using var connection = await db.DataSource.OpenConnectionAsync();

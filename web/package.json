@@ -13,7 +13,8 @@
     "pretest": "npm run generate:api",
     "prestart": "npm run generate:api",
     "prelint": "npm run generate:api",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "test:csp": "npm run build && API_BASE_URL=https://api.csp.invalid bash ../infra/scripts/write-web-config.sh dist/pastfix-web/browser && playwright test --config playwright.csp.config.ts"
   },
   "private": true,
   "packageManager": "npm@12.0.1",
@@ -24,6 +25,7 @@
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@azure/msal-browser": "^5.31.2",
     "openapi-fetch": "^0.17.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"

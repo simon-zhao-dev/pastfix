@@ -1,0 +1,28 @@
+@if (pause(); as message) {
+  <p class="banner" role="status">{{ message }}</p>
+} @else {
+  @switch (state()) {
+    @case ('waking') {
+      <div class="banner" role="status" aria-live="polite">
+        <p>
+          Waking up the demo server. It sleeps after 20 minutes without visitors;
+          @if (seconds !== null) {
+            starting takes about {{ seconds }} seconds.
+          } @else {
+            starting takes a little while.
+          }
+        </p>
+        <progress aria-label="Waking up the demo server"></progress>
+      </div>
+    }
+    @case ('unreachable') {
+      <p class="banner" role="status">
+        The demo server isn't responding. On Azure's free tier it is stopped for the rest of the day (until 00:00 UTC,
+        in {{ hours() }} h) when it uses its daily allowance, or it may be restarting. Try again later.
+      </p>
+    }
+    @case ('failed') {
+      <p class="banner" role="alert">{{ problem() ?? 'The demo server could not start. Try again later.' }}</p>
+    }
+  }
+}

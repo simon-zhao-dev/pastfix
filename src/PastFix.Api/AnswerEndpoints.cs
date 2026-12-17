@@ -12,10 +12,16 @@ namespace PastFix.Api;
 /// <see cref="ChatModels.All"/>) and <c>OpenRouter:ApiKey</c>. Without them the API still starts and searches; only
 /// answers are refused. An unknown model name is a configuration error that stops startup.
 /// </summary>
-/// <param name="Unavailable">Why answers are off, written to be shown; null when they are on.</param>
+/// <param name="Unavailable">Why answers are off, for the operator (the startup log); null when they are on.</param>
 public sealed record AnswerAvailability(ChatModel? Model, string? Unavailable)
 {
     public bool Enabled => Model is not null && Unavailable is null;
+
+    /// <summary>
+    /// What a visitor is told when answers are off. It names no setting: <see cref="Unavailable"/>, with the specifics,
+    /// goes to the startup log line only.
+    /// </summary>
+    public const string PublicDetail = "Answers are not configured on this server. Search works.";
 
     public static AnswerAvailability EnabledWith(ChatModel model) => new(model, null);
 
@@ -33,7 +39,8 @@ public sealed record AnswerAvailability(ChatModel? Model, string? Unavailable)
         return string.IsNullOrWhiteSpace(key)
             ? new AnswerAvailability(model,
                 "Answers need OpenRouter:ApiKey, which is not set on this server. Set the key (user-secrets locally, an "
-                + "environment variable or Key Vault in production) and restart the API. Search works without it.")
+                + "environment variable elsewhere, the app setting OpenRouter__ApiKey on App Service) and restart the API. "
+                + "Search works without it.")
             : EnabledWith(model);
     }
 }
@@ -57,7 +64,12 @@ public static class AnswerEndpoints
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton(sp => AnswerAvailability.From(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton(AnswerSettings.Preregistered);
-        services.AddSingleton<IAnswerUsageRecorder, PostgresUsageRecorder>();
+        // The ledger keeps usage in the state file and writes it to the database only when that is awake or at a flush.
+        services.AddSingleton<UsageLedger>();
+        services.AddSingleton<IAnswerUsageRecorder>(sp => sp.GetRequiredService<UsageLedger>());
+        services.AddSingleton<DailyCap>();
+        services.AddSingleton<AnswerPauses>();
+        services.AddHostedService<UsageFlusher>();
 
         services.AddHttpClient(nameof(OpenRouterChatClient));
         services.AddSingleton<IChatClient>(sp =>
@@ -81,7 +93,8 @@ public static class AnswerEndpoints
     public static IEndpointRouteBuilder MapAnswerEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/clients/{clientId}/answers", async (
-            HttpContext http, SearchModes modes, AnswerAvailability availability, string clientId, AnswerRequest? body) =>
+            HttpContext http, SearchModes modes, AnswerAvailability availability, AnswerPauses pauses, DailyCap cap,
+            RateLimits limits, QuotaGuard quota, TurnstileOptions turnstile, TurnstileVerifier verifier, TimeProvider time, string clientId, AnswerRequest? body) =>
         {
             // 1. The body.
             var badMode = BadMode(body?.Mode, out var requested);
@@ -90,30 +103,96 @@ public static class AnswerEndpoints
                 return bad;
             }
 
+            // 2. Answers off, an update pending, or the database unreachable at startup. (The daily cap comes later.)
             if (!availability.Enabled)
             {
-                return Results.Problem(detail: availability.Unavailable, statusCode: StatusCodes.Status503ServiceUnavailable);
+                return Results.Problem(detail: AnswerAvailability.PublicDetail, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
-            // 2. The client guard, before the mode is even looked at; retrieval runs it again on the chosen base.
+            if (pauses.Current() is { Reason: not PauseReasons.DailyCap } paused)
+            {
+                return AnswerPauses.Problem(http, paused, time);
+            }
+
+            // 3. The client guard, before the mode is even looked at; retrieval runs it again on the chosen base.
             modes.For(SearchMode.Keyword).GetClient(clientId);
 
-            // 3 to 5. The mode's knowledge base (hybrid on a keyword server is a 400), retrieval, the usage row.
+            // The mode's knowledge base: hybrid on a keyword server is a 400, so it comes before the limits.
             var knowledgeBase = modes.For(requested);
+
+            // 4. The soft quota guard, so a rejection here doesn't spend the visitor's allowance.
+            if (quota.Reject(http) is { } resting)
+            {
+                return resting;
+            }
+
+            // 5. The Turnstile token: a failed one spends no allowance, and a missing one makes no outbound call.
+            if (await TurnstileSetup.CheckAsync(http, turnstile, verifier, limits.Rejections) is { } challenge)
+            {
+                return challenge;
+            }
+
+            // 6. The visitor's hourly allowance, then 7. a free answer slot. Only requests that passed every check above
+            // use them.
+            if (limits.HitAnswerLimit(http, out var allowance) is { } limited)
+            {
+                return limited;
+            }
+
+            // Turned away or failed before the stream starts: the visitor gets the answer back.
+            if (limits.TryEnterAnswer(http, out var busy) is not { } slot)
+            {
+                allowance!.Refund();
+                return busy!;
+            }
+
+            // Freed when the response ends, whatever way it ends.
+            http.Response.OnCompleted(() =>
+            {
+                slot.Release();
+                return Task.CompletedTask;
+            });
+
+            // 8. The daily model cap: today's spend (from the state file at startup) plus every running answer's reserve.
+            if (cap.TryReserve() is not { } reservation)
+            {
+                allowance!.Refund();
+                limits.Rejections.Count(RejectionReasons.DailyCap);
+                return AnswerPauses.Problem(http, new Pause(PauseReasons.DailyCap, cap.NextReset, AnswerPauses.DailyCapDetail), time);
+            }
+
+            http.Response.OnCompleted(() =>
+            {
+                reservation.Release();
+                return Task.CompletedTask;
+            });
+
+            // 9. Retrieval and the usage start (held in memory by the ledger).
             var answers = http.RequestServices.GetRequiredService<AnswerService>();
             var mode = (requested ?? modes.Default).ToString().ToLowerInvariant();
-            var prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
+            PreparedAnswer prepared;
+            try
+            {
+                prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
+            }
+            catch
+            {
+                allowance!.Refund();
+                throw;
+            }
 
             // If the browser leaves before the stream runs, the stream's own cleanup never happens; this does it.
             http.Response.OnCompleted(() => answers.AbandonAsync(prepared));
 
-            // 6 and 7. The stream, which always ends with done or error and finishes the usage row.
+            // The stream, which always ends with done or error and finishes the usage row.
             return TypedResults.ServerSentEvents(Items(answers.StreamAsync(prepared, http.RequestAborted)));
         })
         // The handler returns IResult, so the document is told what the stream carries: the AnswerEvent union.
         .Accepts<AnswerRequest>("application/json")
         .Produces<AnswerEvent>(StatusCodes.Status200OK, "text/event-stream")
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return app;
@@ -124,16 +203,30 @@ public static class AnswerEndpoints
         var availability = services.GetRequiredService<AnswerAvailability>();
         return availability.Enabled
             ? availability.Model!
-            : throw new AnswersUnavailableException(availability.Unavailable!);
+            : throw new AnswersUnavailableException(AnswerAvailability.PublicDetail);
     }
 
-    // The event name is the type name. The data is typed as the base record, so the JSON carries "type".
+    // The event name is the type name. The data is typed as the base record, so the JSON carries "type". The last event
+    // (done or error) is held until the answer's stream has ended, which is when the usage ledger has written the row to
+    // the state file: a finished answer is on disk before the browser hears it is done (plan 3.5).
     private static async IAsyncEnumerable<SseItem<AnswerEvent>> Items(
         IAsyncEnumerable<AnswerEvent> events, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        AnswerEvent? last = null;
         await foreach (var e in events.WithCancellation(cancellationToken))
         {
+            if (e is DoneEvent or ErrorEvent)
+            {
+                last = e;
+                continue;
+            }
+
             yield return new SseItem<AnswerEvent>(e, e.EventName);
+        }
+
+        if (last is not null)
+        {
+            yield return new SseItem<AnswerEvent>(last, last.EventName);
         }
     }
 

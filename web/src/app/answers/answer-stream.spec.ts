@@ -28,7 +28,7 @@ async function read(fetchImpl: typeof fetch, signal = new AbortController().sign
   return out;
 }
 
-const done = { type: 'done', refused: false, truncated: false, droppedCitations: 0, firstTokenMs: 1, totalMs: 2 };
+const done = { type: 'done', refused: false, truncated: false, droppedCitations: 0, firstTokenMs: 1, totalMs: 2 }; // as M2 sent it
 
 describe('readAnswer', () => {
   it('posts the question and mode to the client route and yields typed events', async () => {
@@ -53,6 +53,15 @@ describe('readAnswer', () => {
     }
   });
 
+  it('carries the problem type and Retry-After', async () => {
+    const response = new Response(JSON.stringify({ type: 'urn:pastfix:problem:daily-cap', detail: 'd' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '120' },
+    });
+    const error = await read(fetchReturning(response)).catch((e) => e);
+    expect(error).toMatchObject({ problemType: 'urn:pastfix:problem:daily-cap', retryAfter: 120, status: 503 });
+  });
+
   it('yields an error event and then ends', async () => {
     const events = await read(fetchReturning(stream(sse({ type: 'error', code: 'timeout', message: 'Too slow.' }))));
     expect(events).toEqual([{ type: 'error', code: 'timeout', message: 'Too slow.' }]);
@@ -70,6 +79,12 @@ describe('readAnswer', () => {
       expect(error).toBeInstanceOf(AnswerStreamError);
       expect(error.message).toContain('could not be read');
     }
+  });
+
+  it('reads done with removedIds (M3) and without it (M2)', async () => {
+    const m3 = { ...done, removedIds: 1 };
+    expect(await read(fetchReturning(stream(sse(m3))))).toEqual([m3]);
+    expect(await read(fetchReturning(stream(sse(done))))).toEqual([done]);
   });
 
   it('skips event types it does not know', async () => {
@@ -93,5 +108,18 @@ describe('readAnswer', () => {
     expect((await iterator.next()).value).toEqual({ type: 'delta', text: 'Hi' });
     await iterator.return(undefined);
     expect(cancelled).toBe(true); // closing the iterator cancels the body, which closes the connection
+  });
+
+  it('sends the Turnstile token as a header, and no header without one', async () => {
+    const seen: RequestInit[] = [];
+    const fetchImpl: typeof fetch = (_input, init) => {
+      seen.push(init!);
+      return Promise.resolve(new Response('event: done\ndata: {"type":"done"}\n\n', { status: 200 }));
+    };
+    const signal = new AbortController().signal;
+    for await (const _ of readAnswer('c', 'q', 'keyword', signal, fetchImpl, 'tok')) void _;
+    for await (const _ of readAnswer('c', 'q', 'keyword', signal, fetchImpl)) void _;
+    expect((seen[0].headers as Record<string, string>)['X-Turnstile-Token']).toBe('tok');
+    expect(seen[1].headers).not.toHaveProperty('X-Turnstile-Token');
   });
 });

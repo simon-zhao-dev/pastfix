@@ -135,9 +135,11 @@ describe('CitationPanel in the chat page', () => {
     ];
     const health: HealthResponse = {
       status: 'ok', clients: 2, searchMode: 'keyword', searchModes: ['keyword', 'hybrid'], embeddingModel: null, answers: true,
+      pausedUntil: null, pauseReason: null, challenge: false,
     };
-    http.expectOne('/api/clients').flush(clients);
     http.expectOne('/api/health').flush(health);
+    harness.detectChanges();
+    http.expectOne('/api/clients').flush(clients);
     await harness.fixture.whenStable();
     const store = harness.routeDebugElement!.injector.get(ChatStore);
     store.turns.set([

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+# The public demo on free tiers (plan 3.1, 4.1): `azd provision` describes the resources in infra/, `azd deploy`
+# publishes the API (App Service F1) and the Angular app (Static Web Apps Free). `azd down` removes the resource group.
+name: pastfix
+
+infra:
+  provider: bicep
+  path: infra
+  module: main
+
+hooks:
+  preprovision:
+    shell: sh
+    # Inline, so sh starts bash: the scripts use bash.
+    run: bash ./infra/scripts/preprovision.sh
+
+services:
+  api:
+    project: ./src/PastFix.Api
+    language: dotnet
+    host: appservice
+  web:
+    project: ./web
+    language: js
+    host: staticwebapp
+    dist: dist/pastfix-web/browser
+    hooks:
+      # After `npm run build`: config.json (the API origin, the admin and Turnstile settings) and the headers. Needs
+      # TURNSTILE_SITE_KEY (and the three ADMIN_* client values, or none) in the azd environment.
+      postbuild:
+        shell: sh
+        run: REQUIRE_TURNSTILE_SITE_KEY=1 bash ../infra/scripts/write-web-config.sh dist/pastfix-web/browser

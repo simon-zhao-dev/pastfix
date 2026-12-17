@@ -11,6 +11,8 @@ services:
       - "5432:5432"
     volumes:
       - pastfix-db:/var/lib/postgresql/data
+      # Creates the API's login on an EMPTY volume only. Existing volumes: docker compose down -v, then up -d.
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
 
 volumes:
   pastfix-db:

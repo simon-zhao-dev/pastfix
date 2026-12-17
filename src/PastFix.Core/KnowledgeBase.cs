@@ -49,7 +49,36 @@ public sealed partial class KnowledgeBase
             partitions[client.Info.Id] = ClientPartition.Create(client, hybrid);
         }
 
+        CheckTicketPrefixes(partitions.Values);
         return new KnowledgeBase(partitions);
+    }
+
+    /// <summary>
+    /// The ticket ID prefixes of every client except <paramref name="clientId"/>, after the client guard. Only
+    /// prefixes (such as "HL"), never IDs or content: the answer guard uses them to remove another client's ticket ID
+    /// from answer prose.
+    /// </summary>
+    public IReadOnlySet<string> ForeignTicketPrefixes(string? clientId)
+    {
+        var own = GetClient(clientId);
+        return _clients.Values.Where(c => c != own)
+            .SelectMany(c => c.TicketPrefixes)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // A prefix names one client: if two clients shared one, the answer guard could not tell their tickets apart.
+    private static void CheckTicketPrefixes(IEnumerable<ClientPartition> partitions)
+    {
+        var shared = partitions
+            .SelectMany(p => p.TicketPrefixes.Select(prefix => (Prefix: prefix, Client: p.Info.Id)))
+            .GroupBy(x => x.Prefix, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(g => g.Count() > 1);
+        if (shared is not null)
+        {
+            throw new FormatException(
+                $"Clients {string.Join(" and ", shared.Select(x => $"'{x.Client}'").Order(StringComparer.Ordinal))} share the "
+                + $"ticket ID prefix '{shared.Key}'. Each client needs its own prefix.");
+        }
     }
 
     /// <summary>Client IDs become folder names and keys, so only lowercase letters, digits and hyphens are allowed.</summary>
@@ -181,7 +210,7 @@ public sealed partial class KnowledgeBase
 }
 
 /// <summary>One client's documents and search indexes. Nothing in here can see another client.</summary>
-public sealed class ClientPartition
+public sealed partial class ClientPartition
 {
     private ClientPartition(
         ClientInfo info,
@@ -206,6 +235,12 @@ public sealed class ClientPartition
     public ISearchIndex<(Runbook Runbook, RunbookSection Section)> RunbookIndex { get; }
 
     public ISearchIndex<Ticket> TicketIndex { get; }
+
+    /// <summary>
+    /// The prefixes of this client's ticket IDs ("DC" for DC-1042), upper case. IDs that don't have the ticket-ID
+    /// shape (2 to 4 letters, a hyphen, 3 to 6 digits) add none.
+    /// </summary>
+    public IReadOnlySet<string> TicketPrefixes { get; private init; } = new HashSet<string>();
 
     /// <summary>Everything of this client's that hybrid search needs a vector for.</summary>
     public IReadOnlyList<EmbeddingItem> EmbeddingItems => GetEmbeddingItems(Runbooks.Values, Tickets);
@@ -276,8 +311,18 @@ public sealed class ClientPartition
                 $"{ticket.Title} {ticket.Title} {ticket.Category} {ticket.Description} {ticket.Resolution}");
         }
 
-        return new ClientPartition(info, runbooks, tickets, runbookIndex, ticketIndex);
+        return new ClientPartition(info, runbooks, tickets, runbookIndex, ticketIndex)
+        {
+            TicketPrefixes = tickets
+                .Select(t => TicketIdShape().Match(t.TicketId.Trim()))
+                .Where(m => m.Success)
+                .Select(m => m.Groups[1].Value.ToUpperInvariant())
+                .ToHashSet(StringComparer.Ordinal),
+        };
     }
+
+    [GeneratedRegex("^([A-Za-z]{2,4})-[0-9]{3,6}$")]
+    private static partial Regex TicketIdShape();
 
     private static List<EmbeddingItem> GetEmbeddingItems(IEnumerable<Runbook> runbooks, IEnumerable<Ticket> tickets) =>
     [

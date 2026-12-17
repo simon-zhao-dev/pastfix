@@ -1,10 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { Composer } from './composer';
 
-function setup(inputs: { unavailableReason?: string | null; streaming?: boolean } = {}) {
+function setup(inputs: { unavailableReason?: string | null; streaming?: boolean; checkPending?: boolean } = {}) {
   const fixture = TestBed.createComponent(Composer);
   fixture.componentRef.setInput('unavailableReason', inputs.unavailableReason ?? null);
   fixture.componentRef.setInput('streaming', inputs.streaming ?? false);
+  fixture.componentRef.setInput('checkPending', inputs.checkPending ?? false);
   const sent: string[] = [];
   fixture.componentInstance.send.subscribe((text) => sent.push(text));
   fixture.detectChanges();
@@ -53,5 +54,13 @@ describe('Composer', () => {
     const { el } = setup({ streaming: true });
     const buttons = [...el.querySelectorAll('button')].map((b) => b.textContent!.trim());
     expect(buttons).toEqual(['Stop']);
+  });
+
+  it('does not send while the bot check has no token', () => {
+    const { el, sent, type, key } = setup({ checkPending: true });
+    type('How?');
+    key({ key: 'Enter' });
+    expect(sent).toEqual([]);
+    expect(el.textContent).toContain('Waiting for the bot check');
   });
 });

@@ -56,6 +56,33 @@ jobs:
       - name: Build
         run: npm run build
 
+  # The Azure description (infra/) and its scripts, checked offline: no Azure login and no secret.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bicep
+        run: |
+          az config set bicep.check_version=false
+          az bicep install --version v0.49.2
+
+      # Bicep exits 0 on warnings, so any diagnostic line fails the step.
+      - name: Bicep build and lint (no warnings)
+        run: |
+          # The JSON goes to a temporary file; the diagnostics are kept. Errors also exit non-zero.
+          build="$(az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/main.json" 2>&1)"
+          lint="$(az bicep lint --file infra/main.bicep 2>&1)"
+          printf '%s\n%s\n' "$build" "$lint"
+          if grep -qE ': (Warning|Error) ' <<< "$build$lint"; then
+            echo "::error::Bicep reported warnings"
+            exit 1
+          fi
+
+      - name: ShellCheck the infra scripts
+        run: shellcheck infra/scripts/*.sh
+
   # The one end-to-end test: the Angular dev server (with its proxy) against the real API on a Testcontainers
   # Postgres and a scripted chat model (tests/PastFix.E2EHost). No secrets; required, like the other jobs.
   e2e:
@@ -103,6 +130,10 @@ jobs:
       - name: End-to-end test
         run: npm run e2e
 
+      # The production build with the generated Static Web Apps headers: no CSP violation, component styles apply.
+      - name: CSP check
+        run: npm run test:csp
+
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -112,3 +143,166 @@ jobs:
             web/playwright-report/
             web/test-results/
           retention-days: 7
+
+  # Deploys the merge commit to Azure (plan 4.3). Never on a pull request (the condition, and a pull request's OIDC
+  # subject matches no federated credential), and only once the repository variable DEPLOY_ENABLED is 'true', so CI is
+  # green with no Azure set up. CI never provisions: the identity can deploy to the two apps and read the rest;
+  # infrastructure changes are `azd provision`, run by hand from main.
+  deploy:
+    needs: [build-and-test, web, e2e, infra]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pending-load warning diffs against the last deployed commit.
+          fetch-depth: 0
+
+      # Federated credential only: no client secret and no publish profile exist.
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Fails the job, before anything is deployed, if a resource in the group is not on a free tier.
+      - name: Check that everything is free
+        run: bash infra/scripts/check-free-tiers.sh "$RESOURCE_GROUP"
+
+      - name: Find the apps
+        id: apps
+        run: |
+          web_app="$(az webapp list --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)"
+          swa="$(az staticwebapp list --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)"
+          host="$(az webapp show --resource-group "$RESOURCE_GROUP" --name "$web_app" --query defaultHostName -o tsv)"
+          if [[ -z "$web_app" || -z "$swa" || -z "$host" ]]; then
+            echo "::error::Could not find the web app and the static web app in $RESOURCE_GROUP"
+            exit 1
+          fi
+          {
+            echo "web_app=$web_app"
+            echo "swa=$swa"
+            echo "api_base_url=https://$host"
+          } >> "$GITHUB_OUTPUT"
+
+      # A change to the migrations or the data needs the Load workflow. Warns only; the API copes with an older schema.
+      - name: Warn if a data load is pending
+        env:
+          WEB_APP: ${{ steps.apps.outputs.web_app }}
+        run: |
+          last="$(az webapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
+            --query "[?name=='PASTFIX_DEPLOYED_SHA'].value | [0]" -o tsv)"
+          message=""
+          if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$last^{commit}" 2>/dev/null; then
+            message="The last deployed commit is unknown, so this change may need the Load workflow."
+          elif ! git diff --quiet "$last" "$GITHUB_SHA" -- src/PastFix.Storage/Sql data; then
+            message="This change needs the Load workflow: run it, then the app restarts with the new data."
+          fi
+          if [[ -n "$message" ]]; then
+            echo "::warning::$message"
+            echo "### Load pending" >> "$GITHUB_STEP_SUMMARY"
+            echo "$message (changed since \`${last:-unknown}\`: \`src/PastFix.Storage/Sql/**\`, \`data/**\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish the API
+        run: |
+          dotnet publish src/PastFix.Api -c Release -o publish -r linux-x64 --self-contained false -p:PublishReadyToRun=true
+          (cd publish && zip -qr ../api.zip .)
+
+      # F1 has no slots: the app restarts in place and the next request waits for startup.
+      - name: Deploy the API (zip)
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ steps.apps.outputs.web_app }}
+          package: api.zip
+
+      # A second restart (the zip deploy was the first): the setting must name what is running, so it is set last.
+      - name: Record the deployed commit
+        env:
+          WEB_APP: ${{ steps.apps.outputs.web_app }}
+        run: |
+          # The load workflow writes settings too, and a write can race with it: check ours, and set again if not.
+          for attempt in 1 2 3; do
+            az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
+              --settings "PASTFIX_DEPLOYED_SHA=$GITHUB_SHA" --query "length(@)" -o tsv
+            actual="$(az webapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
+              --query "[?name=='PASTFIX_DEPLOYED_SHA'].value | [0]" -o tsv)"
+            if [[ "$actual" == "$GITHUB_SHA" ]]; then
+              exit 0
+            fi
+            echo "Attempt $attempt: PASTFIX_DEPLOYED_SHA is not the new commit yet."
+            sleep 5
+          done
+          echo "::error::PASTFIX_DEPLOYED_SHA could not be set after 3 attempts"
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Write the web config
+        env:
+          API_BASE_URL: ${{ steps.apps.outputs.api_base_url }}
+          COLD_START_SECONDS: ${{ vars.COLD_START_SECONDS }}
+          ADMIN_TENANT_ID: ${{ vars.ADMIN_TENANT_ID }}
+          ADMIN_SPA_CLIENT_ID: ${{ vars.ADMIN_SPA_CLIENT_ID }}
+          ADMIN_API_CLIENT_ID: ${{ vars.ADMIN_API_CLIENT_ID }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          REQUIRE_TURNSTILE_SITE_KEY: "1"
+        run: bash infra/scripts/write-web-config.sh web/dist/pastfix-web/browser
+
+      # The deploy identity can only read and list the static web app's secrets: the token is fetched, never stored.
+      - name: Get the Static Web Apps token
+        id: swa-token
+        env:
+          SWA: ${{ steps.apps.outputs.swa }}
+        run: |
+          token="$(az staticwebapp secrets list --name "$SWA" --resource-group "$RESOURCE_GROUP" --query properties.apiKey -o tsv)"
+          if [[ -z "$token" ]]; then
+            echo "::error::No deployment token"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the web app
+        env:
+          SWA_CLI_DEPLOYMENT_TOKEN: ${{ steps.swa-token.outputs.token }}
+        run: npx --yes @azure/static-web-apps-cli@2.1.0 deploy web/dist/pastfix-web/browser --env production
+
+      # Asks no real question, so a deploy spends nothing. A missing script fails the deploy.
+      # With the web origin, so CORS from it and the Static Web Apps headers are checked too.
+      - name: Smoke test
+        env:
+          API_BASE_URL: ${{ steps.apps.outputs.api_base_url }}
+          SWA: ${{ steps.apps.outputs.swa }}
+        run: |
+          swa_host="$(az staticwebapp show --name "$SWA" --resource-group "$RESOURCE_GROUP" --query defaultHostname -o tsv)"
+          if [[ -z "$swa_host" ]]; then
+            echo "::error::Could not read the static web app's host name"
+            exit 1
+          fi
+          bash infra/scripts/smoke-azure.sh "$API_BASE_URL" "https://$swa_host"

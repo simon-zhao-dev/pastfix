@@ -48,6 +48,26 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service Unavailable",
             "content": {
@@ -158,6 +178,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service Unavailable",
             "content": {
@@ -221,6 +251,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -294,6 +334,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service Unavailable",
             "content": {
@@ -357,6 +407,118 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/usage": {
+      "get": {
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/request-info": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRequestInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -364,6 +526,351 @@
   },
   "components": {
     "schemas": {
+      "AdminClient": {
+        "required": [
+          "clientId",
+          "answers",
+          "answered",
+          "refused",
+          "failed",
+          "costUsd",
+          "costPerAnswer",
+          "idsRemoved"
+        ],
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "answers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "answered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "costPerAnswer": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "idsRemoved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AdminDay": {
+        "required": [
+          "day",
+          "answers",
+          "answered",
+          "refused",
+          "failed",
+          "cancelled",
+          "abandoned",
+          "costUsd",
+          "costPerAnswer",
+          "firstTokenP50Ms",
+          "firstTokenP95Ms",
+          "totalP50Ms",
+          "totalP95Ms",
+          "cpuMs",
+          "bytesOut",
+          "keywordAnswers",
+          "hybridAnswers",
+          "rejected",
+          "idsRemoved"
+        ],
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "answers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "answered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cancelled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "abandoned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "costPerAnswer": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "firstTokenP50Ms": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "firstTokenP95Ms": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "totalP50Ms": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "totalP95Ms": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "cpuMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "keywordAnswers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hybridAnswers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "idsRemoved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AdminRejection": {
+        "required": [
+          "reason",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AdminRequestInfo": {
+        "required": [
+          "remoteAddress",
+          "forwardedFor",
+          "scheme",
+          "forwardedHeadersTrusted"
+        ],
+        "type": "object",
+        "properties": {
+          "remoteAddress": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "forwardedFor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "scheme": {
+            "type": "string"
+          },
+          "forwardedHeadersTrusted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminToday": {
+        "required": [
+          "day",
+          "costUsd",
+          "capUsd",
+          "cpuMs",
+          "cpuLimitMs",
+          "bytesOut",
+          "bytesLimit",
+          "guardFraction",
+          "answers",
+          "answered",
+          "refused",
+          "failed",
+          "cancelled",
+          "abandoned",
+          "running",
+          "pendingRows",
+          "rejections",
+          "neonWakes",
+          "databaseBytes",
+          "idsRemoved"
+        ],
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "capUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "cpuMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpuLimitMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesLimit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "guardFraction": {
+            "type": "number",
+            "format": "double"
+          },
+          "answers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "answered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cancelled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "abandoned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingRows": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminRejection"
+            }
+          },
+          "neonWakes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "databaseBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "idsRemoved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AdminUsageResponse": {
+        "required": [
+          "today",
+          "days",
+          "clients"
+        ],
+        "type": "object",
+        "properties": {
+          "today": {
+            "$ref": "#/components/schemas/AdminToday"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminDay"
+            }
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminClient"
+            }
+          }
+        }
+      },
       "AnswerEvent": {
         "oneOf": [
           {
@@ -438,6 +945,7 @@
           "refused",
           "truncated",
           "droppedCitations",
+          "removedIds",
           "firstTokenMs",
           "totalMs",
           "type"
@@ -457,6 +965,10 @@
             "type": "boolean"
           },
           "droppedCitations": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "removedIds": {
             "type": "integer",
             "format": "int32"
           },
@@ -636,7 +1148,10 @@
           "searchMode",
           "embeddingModel",
           "searchModes",
-          "answers"
+          "answers",
+          "pausedUntil",
+          "pauseReason",
+          "challenge"
         ],
         "type": "object",
         "properties": {
@@ -671,6 +1186,22 @@
             }
           },
           "answers": {
+            "type": "boolean"
+          },
+          "pausedUntil": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "pauseReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "challenge": {
             "type": "boolean"
           }
         }

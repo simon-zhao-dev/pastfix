@@ -7,6 +7,10 @@ export class AnswerStreamError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** The problem response's `type` (e.g. `urn:pastfix:problem:answer-limit`), when it had one. */
+    readonly problemType?: string | null,
+    /** The `Retry-After` header in seconds, when present. */
+    readonly retryAfter?: number | null,
   ) {
     super(message);
     this.name = 'AnswerStreamError';
@@ -27,16 +31,29 @@ export async function* readAnswer(
   mode: SearchMode,
   signal: AbortSignal,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  /** The Turnstile token, sent as `X-Turnstile-Token` when the server asks for one. */
+  challengeToken: string | null = null,
 ): AsyncGenerator<AnswerEvent> {
   const response = await fetchImpl(apiUrl('/api/clients/{clientId}/answers', { clientId }), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(challengeToken ? { 'X-Turnstile-Token': challengeToken } : {}),
+    },
     body: JSON.stringify({ question, mode }),
     signal,
   });
 
   if (!response.ok) {
-    throw new AnswerStreamError(await problemMessage(response), response.status);
+    const problem = await readProblem(response);
+    const seconds = Number(response.headers.get('Retry-After'));
+    throw new AnswerStreamError(
+      problem.message,
+      response.status,
+      problem.type,
+      Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+    );
   }
   if (!response.body) {
     throw new AnswerStreamError('The server sent no answer. Try again.');
@@ -87,15 +104,15 @@ async function* chunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Ar
   }
 }
 
-async function problemMessage(response: Response): Promise<string> {
+async function readProblem(response: Response): Promise<{ message: string; type: string | null }> {
   try {
-    const problem = (await response.json()) as { detail?: string | null; title?: string | null };
+    const problem = (await response.json()) as { detail?: string | null; title?: string | null; type?: string | null };
     const text = problem.detail ?? problem.title;
     if (text) {
-      return text;
+      return { message: text, type: problem.type ?? null };
     }
   } catch {
     // Not a problem document; fall through.
   }
-  return `The server could not answer (HTTP ${response.status}). Try again.`;
+  return { message: `The server could not answer (HTTP ${response.status}). Try again.`, type: null };
 }

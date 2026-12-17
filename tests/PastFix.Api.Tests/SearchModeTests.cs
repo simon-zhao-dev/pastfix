@@ -75,6 +75,25 @@ public class SearchModeTests
     }
 
     [Theory]
+    [InlineData("Limits:AnswersPerHour", "0")]
+    [InlineData("Limits:ConcurrentAnswers", "-1")]
+    [InlineData("Limits:HybridPerHour", "0")]
+    [InlineData("Limits:RequestsPerMinute", "0")]
+    [InlineData("Limits:RequestsPerHour", "-5")]
+    [InlineData("Limits:CpuSecondsPerDay", "0")]
+    [InlineData("Limits:BytesOutPerDay", "0")]
+    public async Task A_limit_that_is_not_positive_fails_at_startup(string setting, string value)
+    {
+        await using var factory = new SettingsFactory(new() { [setting] = value });
+        await factory.InitializeAsync();
+
+        var message = Messages(Assert.ThrowsAny<Exception>(() => factory.CreateClient()));
+
+        Assert.Contains(setting, message);
+        Assert.Contains("positive", message);
+    }
+
+    [Theory]
     [InlineData("nomic-embed-text-v1.5")]
     [InlineData("")]
     [InlineData("text-embedding-3-large")]
@@ -110,6 +129,27 @@ public class SearchModeTests
         Assert.Contains(EmbeddingGeneratorQueryEmbedder.UnavailableMessage, body);
         Assert.DoesNotContain("DC-1042", body);
         Assert.DoesNotContain("ticketId", body);
+    }
+
+    [Fact]
+    public async Task Hybrid_outage_is_still_503_without_a_type()
+    {
+        // An embedding outage is not one of the pauses the app explains with a banner: no urn:pastfix type, and health
+        // doesn't report a pause.
+        await using var factory = new FailingOpenRouterFactory();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var response = await http.GetAsync("/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing");
+        var problem = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var health = await http.GetFromJsonAsync<HealthResponse>("/api/health");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.False(problem.TryGetProperty("type", out var type) && type.GetString()!.StartsWith("urn:pastfix:", StringComparison.Ordinal),
+            $"type: {type}");
+        Assert.Null(health!.PauseReason);
+        Assert.Null(health.PausedUntil);
+        Assert.Equal(["keyword", "hybrid"], health.SearchModes);
     }
 
     [Fact]

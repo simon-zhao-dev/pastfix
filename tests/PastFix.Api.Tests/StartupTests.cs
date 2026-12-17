@@ -1,4 +1,7 @@
 using System.Net.Http.Json;
+using Dapper;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using PastFix.Core;
 using PastFix.Storage;
 using PastFix.TestSupport;
@@ -20,6 +23,57 @@ public class StartupTests
         Assert.Equal(
             new[] { "accounting-firm", "construction-company", "dental-clinic", "law-office", "vet-clinic" },
             clients!.Select(c => c.Id));
+    }
+
+    [Fact]
+    public async Task Api_serves_as_a_role_that_is_not_the_owner()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+        factory.CreateClient();
+
+        var dataSource = factory.Services.GetRequiredService<NpgsqlDataSource>();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        var (user, superuser) = await connection.QuerySingleAsync<(string User, bool Super)>(
+            "select current_user, rolsuper from pg_roles where rolname = current_user");
+
+        Assert.Equal("pastfix_api", user);
+        Assert.False(superuser);
+    }
+
+    [Fact]
+    public async Task Startup_refuses_a_superuser_or_owner_login()
+    {
+        await using var factory = new OwnerLoginFactory(allow: false);
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("row-level security", Messages(ex));
+        Assert.Contains("ConnectionStrings:PastFixOwner", Messages(ex));
+    }
+
+    [Fact]
+    public async Task Startup_allows_a_privileged_login_only_with_the_opt_in()
+    {
+        await using var factory = new OwnerLoginFactory(allow: true);
+        await factory.InitializeAsync();
+
+        using var response = await factory.CreateClient().GetAsync("/api/health");
+
+        Assert.True(response.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task Loading_at_startup_as_the_app_role_needs_the_owner_connection_string()
+    {
+        await using var factory = new NoOwnerFactory();
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("ConnectionStrings:PastFixOwner", Messages(ex));
+        Assert.Contains(KnowledgeBaseStartup.LoadDataFolderSetting, Messages(ex));
     }
 
     [Fact]
@@ -59,7 +113,7 @@ public class StartupTests
             await UsageStore.StartAsync(dataSource, Start(old, now.AddMinutes(-11)));
             await UsageStore.StartAsync(dataSource, Start(recent, now.AddMinutes(-9)));
             await UsageStore.StartAsync(dataSource, Start(done, now.AddMinutes(-30)));
-            await UsageStore.FinishAsync(dataSource, done, new AnswerUsageEnd(
+            await UsageStore.FinishAsync(dataSource, done, "dental-clinic", new AnswerUsageEnd(
                 now.AddMinutes(-29), "failed", null, null, null, null, null, null, null, null, null, null, null, 5, "internal"));
         }
 
@@ -104,7 +158,28 @@ public class StartupTests
         protected override bool LoadDataFolderOnStartup => loadDataFolder;
 
         public override async Task InitializeAsync() =>
-            ConnectionStringValue = await PostgresDatabase.CreateConnectionStringAsync(migrate: false);
+            await CreateDatabaseAsync(migrate: false);
+    }
+
+    private sealed class OwnerLoginFactory(bool allow) : ApiFactory
+    {
+        protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+        {
+            [KnowledgeBaseStartup.AllowPrivilegedLoginSetting] = allow ? "true" : "false"
+        };
+
+        public override async Task InitializeAsync()
+        {
+            await base.InitializeAsync();
+            AppConnectionStringValue = ConnectionStringValue;
+        }
+    }
+
+    private sealed class NoOwnerFactory : ApiFactory
+    {
+        protected override bool LoadDataFolderOnStartup => true;
+
+        protected override string? OwnerConnectionStringForStartup => null;
     }
 
     private sealed class FixedDatabaseFactory : ApiFactory

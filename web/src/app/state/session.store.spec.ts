@@ -11,6 +11,9 @@ const keywordOnly: HealthResponse = {
   searchModes: ['keyword'],
   embeddingModel: null,
   answers: false,
+  pausedUntil: null,
+  pauseReason: null,
+  challenge: false,
 };
 const both: HealthResponse = { ...keywordOnly, searchMode: 'hybrid', searchModes: ['keyword', 'hybrid'] };
 
@@ -20,6 +23,7 @@ async function createStore(health: HealthResponse) {
   const http = TestBed.inject(HttpTestingController);
   TestBed.tick();
   http.expectOne('/api/health').flush(health);
+  TestBed.tick(); // the client list is requested once health has answered
   http.expectOne('/api/clients').flush([]);
   await Promise.resolve();
   TestBed.tick();

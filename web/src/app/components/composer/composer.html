@@ -20,5 +20,8 @@
   @if (unavailableReason(); as reason) {
     <p class="note">{{ reason }}</p>
   }
+  @if (checkPending() && !unavailableReason()) {
+    <p class="note">Waiting for the bot check to finish</p>
+  }
   <p class="note">Each question is answered on its own</p>
 </form>
