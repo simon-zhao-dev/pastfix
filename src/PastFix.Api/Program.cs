@@ -20,6 +20,9 @@ builder.AddHosting();
 // Per-visitor and total limits, and the count of turned-away requests.
 builder.Services.AddRateLimits();
 
+// The admin API (Microsoft Entra ID); only when Admin:TenantId is set.
+builder.Services.AddAdmin(builder.Configuration);
+
 var app = builder.Build();
 
 // Before the first request, so a database or data problem stops startup instead of failing requests.
@@ -29,10 +32,12 @@ app.UseHosting();
 app.UseMiddleware<ErrorMapping>();
 app.UseCors();
 app.UseRequestLimit();
+app.UseAdmin();
 
 app.MapOpenApi();
 app.MapPastFixEndpoints();
 app.MapAnswerEndpoints();
+app.MapAdminEndpoints();
 
 app.Run();
 

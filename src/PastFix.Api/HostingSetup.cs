@@ -53,6 +53,18 @@ public static class HostingSetup
     /// <summary>First in the pipeline: forwarded headers (when trusted), then the security headers.</summary>
     public static void UseHosting(this WebApplication app)
     {
+        // The forwarded-headers middleware consumes X-Forwarded-For, so the one admin route that shows it takes a copy of
+        // this request's header first. It lives as long as the request.
+        app.Use((context, next) =>
+        {
+            if (context.Request.Path.Equals(AdminEndpoints.RequestInfoPath, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Items[AdminEndpoints.ForwardedForItem] = context.Request.Headers["X-Forwarded-For"].ToString();
+            }
+
+            return next(context);
+        });
+
         if (app.Configuration.GetValue<bool>(TrustForwardedHeadersSetting))
         {
             app.UseForwardedHeaders();

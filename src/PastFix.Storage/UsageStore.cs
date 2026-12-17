@@ -25,6 +25,14 @@ public sealed record UsageReportRow(
     long Abandoned, long Running, decimal CostUsd, long? InputTokens, long? OutputTokens, double? FirstTokenP50Ms,
     double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms);
 
+/// <summary>One UTC day's percentiles over every client's and mode's completed answers, in milliseconds.</summary>
+public sealed record TimeReportRow(DateOnly Day, double? FirstTokenP50Ms, double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms);
+
+/// <summary>What the admin page reads from the database for a period (counts and sizes only).</summary>
+public sealed record AdminReport(
+    IReadOnlyList<UsageReportRow> Usage, IReadOnlyList<TimeReportRow> Times, IReadOnlyList<QuotaDay> Quota,
+    IReadOnlyList<RejectionDay> Rejections, long DatabaseBytes);
+
 /// <summary>
 /// One finished answer's row, as the API keeps it (in its state file) until it is flushed: what
 /// <see cref="AnswerUsageStart"/> and <see cref="AnswerUsageEnd"/> hold, flat. Counts only, never text.
@@ -261,5 +269,61 @@ public static class UsageStore
 
         static T? Nullable<T>(NpgsqlDataReader reader, int ordinal) where T : struct =>
             reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<T>(ordinal);
+    }
+
+    /// <summary>
+    /// Everything the admin page needs from the database for <paramref name="fromDay"/> to <paramref name="toDay"/>:
+    /// usage_report, and the security definer functions time_report, quota_report, rejection_report and database_size
+    /// (migration 005). Counts, sums and sizes only.
+    /// </summary>
+    public static async Task<AdminReport> AdminReportAsync(
+        NpgsqlDataSource dataSource, DateOnly fromDay, DateOnly toDay, CancellationToken cancellationToken = default)
+    {
+        var usage = await UsageReportAsync(dataSource, fromDay, toDay, cancellationToken);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+
+        var times = new List<TimeReportRow>();
+        await using (var reader = await RangeAsync(connection, "select * from time_report($1, $2)", fromDay, toDay, cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                times.Add(new TimeReportRow(
+                    reader.GetFieldValue<DateOnly>(0), Double(reader, 1), Double(reader, 2), Double(reader, 3), Double(reader, 4)));
+            }
+        }
+
+        var quota = new List<QuotaDay>();
+        await using (var reader = await RangeAsync(connection, "select * from quota_report($1, $2)", fromDay, toDay, cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                quota.Add(new QuotaDay(reader.GetFieldValue<DateOnly>(0), reader.GetInt64(1), reader.GetInt64(2)));
+            }
+        }
+
+        var rejections = new List<RejectionDay>();
+        await using (var reader = await RangeAsync(connection, "select * from rejection_report($1, $2)", fromDay, toDay, cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rejections.Add(new RejectionDay(reader.GetFieldValue<DateOnly>(0), reader.GetString(1), reader.GetInt32(2)));
+            }
+        }
+
+        await using var size = new NpgsqlCommand("select database_size()", connection);
+        var bytes = Convert.ToInt64(await size.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+        return new AdminReport(usage, times, quota, rejections, bytes);
+
+        static double? Double(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetDouble(ordinal);
+
+        static async Task<NpgsqlDataReader> RangeAsync(
+            NpgsqlConnection connection, string sql, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+        {
+            var command = new NpgsqlCommand(sql, connection)
+            {
+                Parameters = { new() { Value = from }, new() { Value = to } },
+            };
+            return await command.ExecuteReaderAsync(System.Data.CommandBehavior.Default, cancellationToken);
+        }
     }
 }

@@ -13,8 +13,19 @@ namespace PastFix.Api.Tests;
 /// (<c>UPDATE_OPENAPI=1 dotnet test --filter OpenApiContractTests</c>), and the updated file then fails the frontend
 /// build wherever the app no longer fits.
 /// </summary>
-public class OpenApiContractTests(ApiFactory factory) : IClassFixture<ApiFactory>
+public class OpenApiContractTests(OpenApiContractTests.AdminConfiguredFactory factory) : IClassFixture<OpenApiContractTests.AdminConfiguredFactory>
 {
+    /// <summary>The admin routes only exist when Admin:TenantId is set, so the contract is read from an API that has it.</summary>
+    public sealed class AdminConfiguredFactory : ApiFactory
+    {
+        protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+        {
+            ["Admin:TenantId"] = TestTokens.TenantId,
+            ["Admin:ApiClientId"] = TestTokens.ApiClientId,
+            ["Admin:ObjectId"] = TestTokens.AdminObjectId,
+        };
+    }
+
     private static string CommittedPath =>
         Path.Combine(Path.GetDirectoryName(DataFolder.Resolve(null))!, "web", "openapi", "pastfix-api.json");
 
@@ -53,6 +64,8 @@ public class OpenApiContractTests(ApiFactory factory) : IClassFixture<ApiFactory
             ["/api/clients/{clientId}/tickets/search"] = ("get", ["200", "400", "429", "503"]),
             ["/api/clients/{clientId}/tickets/{ticketId}"] = ("get", ["200", "400", "404", "503"]),
             ["/api/clients/{clientId}/answers"] = ("post", ["200", "400", "429", "503"]),
+            ["/api/admin/usage"] = ("get", ["200", "400", "401", "403", "503"]),
+            ["/api/admin/request-info"] = ("get", ["200", "401", "403"]),
         };
 
         Assert.Equal(expected.Keys.Order(), paths.Select(p => p.Key).Order());
