@@ -10,8 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: database
+    # Shared with the deploy job in ci.yml: both write the web app's settings, so they run one at a time.
     concurrency:
-      group: load-database
+      group: azure-app-settings
       cancel-in-progress: false
     permissions:
       id-token: write
@@ -22,6 +23,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      # First, so a misconfigured identity fails before the database is touched.
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       # The secret goes in through the environment, so it is never in a command line and is masked in the log.
       # Neither the command nor the CLI prints it.
@@ -41,13 +50,6 @@ jobs:
             echo "load_id=${BASH_REMATCH[1]}"
             echo "schema_version=${BASH_REMATCH[2]}"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Azure login (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       # Changing an app setting restarts the app; the new process sees the new load ID and rebuilds its snapshot.
       - name: Tell the app about the new load

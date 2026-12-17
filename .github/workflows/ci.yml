@@ -154,8 +154,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
+    # Shared with load.yml: both write the web app's settings, so they run one at a time.
     concurrency:
-      group: deploy-production
+      group: azure-app-settings
       cancel-in-progress: false
     permissions:
       id-token: write
@@ -280,13 +281,8 @@ jobs:
           SWA_CLI_DEPLOYMENT_TOKEN: ${{ steps.swa-token.outputs.token }}
         run: npx --yes @azure/static-web-apps-cli@2.1.0 deploy web/dist/pastfix-web/browser --env production
 
-      # Asks no real question, so a deploy spends nothing (task 16 adds the script).
+      # Asks no real question, so a deploy spends nothing. A missing script fails the deploy.
       - name: Smoke test
         env:
           API_BASE_URL: ${{ steps.apps.outputs.api_base_url }}
-        run: |
-          if [[ -f infra/scripts/smoke-azure.sh ]]; then
-            bash infra/scripts/smoke-azure.sh "$API_BASE_URL"
-          else
-            echo "::warning::infra/scripts/smoke-azure.sh does not exist yet; no smoke test ran."
-          fi
+        run: bash infra/scripts/smoke-azure.sh "$API_BASE_URL"
