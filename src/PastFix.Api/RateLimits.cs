@@ -19,18 +19,24 @@ public static class RejectionReasons
     public const string Busy = "busy";
     public const string HybridLimit = "hybrid-limit";
     public const string RequestLimit = "request-limit";
+    public const string DailyCap = "daily-cap";
 
     public static string TypeUri(string reason) => $"urn:pastfix:problem:{reason}";
 }
 
 /// <summary>
-/// How many requests were turned away, per reason and UTC day. Counts only: nothing about who. In memory; task 5
-/// keeps it in the state file and flushes it to the database.
+/// How many requests were turned away, per reason and UTC day. Counts only: nothing about who. Today's counts are
+/// kept in the state file by the <see cref="UsageLedger"/> (so they survive a restart) and flushed with the usage rows
+/// to rejected_requests as day totals.
 /// </summary>
 public sealed class RejectionCounter(TimeProvider time)
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<(DateOnly Day, string Reason), int> _counts = [];
+    private long _version;
+
+    /// <summary>Goes up with every change, so the ledger knows when there is something to save or flush.</summary>
+    public long Version => Interlocked.Read(ref _version);
 
     public void Count(string reason)
     {
@@ -38,6 +44,7 @@ public sealed class RejectionCounter(TimeProvider time)
         lock (_lock)
         {
             _counts[(day, reason)] = _counts.GetValueOrDefault((day, reason)) + 1;
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -47,6 +54,39 @@ public sealed class RejectionCounter(TimeProvider time)
         lock (_lock)
         {
             return new Dictionary<(DateOnly, string), int>(_counts);
+        }
+    }
+
+    /// <summary>One day's counts, by reason.</summary>
+    public IReadOnlyDictionary<string, int> For(DateOnly day)
+    {
+        lock (_lock)
+        {
+            return _counts.Where(c => c.Key.Day == day).ToDictionary(c => c.Key.Reason, c => c.Value, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Counts an earlier process saved for <paramref name="day"/>; added to anything counted since.</summary>
+    public void Restore(DateOnly day, IReadOnlyDictionary<string, int> counts)
+    {
+        lock (_lock)
+        {
+            foreach (var (reason, count) in counts)
+            {
+                _counts[(day, reason)] = _counts.GetValueOrDefault((day, reason)) + count;
+            }
+        }
+    }
+
+    /// <summary>Drops the days before <paramref name="today"/> once they are in the database: their totals can't change.</summary>
+    public void ForgetBefore(DateOnly today)
+    {
+        lock (_lock)
+        {
+            foreach (var key in _counts.Keys.Where(k => k.Day < today).ToList())
+            {
+                _counts.Remove(key);
+            }
         }
     }
 

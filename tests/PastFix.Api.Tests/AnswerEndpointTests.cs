@@ -374,14 +374,15 @@ public class AnswerEndpointTests
     [Fact]
     public async Task An_answer_whose_stream_never_ran_is_finished_as_cancelled()
     {
-        // The browser left after the usage row was inserted and before the first event: the model is never called.
+        // The browser left after the answer was prepared and before the first event: the model is never called. Since
+        // M3 the start is only held in memory (plan 3.5), so there is no row until the answer is finished.
         var chat = new ScriptedChatClient(Text("never sent"), Finish("stop"));
         await using var factory = await StartAsync(chat);
         factory.CreateClient();
         var answers = factory.Services.GetRequiredService<AnswerService>();
         var modes = factory.Services.GetRequiredService<SearchModes>();
         var prepared = await answers.PrepareAsync(modes.For(null), "keyword", "dental-clinic", OutlookQuestion, CancellationToken.None);
-        Assert.Equal("started", Assert.Single(await UsageRowsAsync(factory)).Status);
+        Assert.Empty(await UsageRowsAsync(factory));
 
         await answers.AbandonAsync(prepared);
         var late = await answers.StreamAsync(prepared).ToListAsync();
@@ -413,7 +414,7 @@ public class AnswerEndpointTests
     [Fact]
     public async Task A_response_that_cannot_be_written_leaves_the_row_cancelled_not_started()
     {
-        // The endpoint has inserted the row and returned its stream, but writing the response fails before the first
+        // The endpoint has started the answer and returned its stream, but writing the response fails before the first
         // event (what a browser that left looks like). The stream never runs; the OnCompleted hook finishes the row.
         var chat = new ScriptedChatClient(Text("never sent"), Finish("stop"));
         await using var factory = new UnwritableResponseFactory { ScriptedChat = chat };
@@ -556,7 +557,7 @@ public class AnswerEndpointTests
         {
             services.RemoveAll<IAnswerUsageRecorder>();
             services.AddSingleton<IAnswerUsageRecorder>(sp => new SlowStartRecorder(
-                new PostgresUsageRecorder(sp.GetRequiredService<Npgsql.NpgsqlDataSource>()), time));
+                sp.GetRequiredService<UsageLedger>(), time));
         }
     }
 

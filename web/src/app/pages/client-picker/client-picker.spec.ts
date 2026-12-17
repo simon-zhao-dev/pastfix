@@ -17,6 +17,8 @@ const health: HealthResponse = {
   searchModes: ['keyword'],
   embeddingModel: null,
   answers: false,
+  pausedUntil: null,
+  pauseReason: null,
 };
 
 async function openPicker() {

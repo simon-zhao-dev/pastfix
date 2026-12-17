@@ -26,11 +26,44 @@ public sealed record UsageReportRow(
     double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms);
 
 /// <summary>
-/// Records one row per answer in answer_usage. The row is inserted before the model is called and finished
-/// afterwards, so a crash leaves a 'started' row (later marked cancelled with error_code 'abandoned' by the startup
-/// sweep) instead of losing the spend. The table has no foreign key to clients on purpose: a data reload must not
-/// delete usage history. Under row-level security (the app role), each write runs in a transaction set to its client,
-/// and only the security definer functions see every client's rows.
+/// One finished answer's row, as the API keeps it (in its state file) until it is flushed: what
+/// <see cref="AnswerUsageStart"/> and <see cref="AnswerUsageEnd"/> hold, flat. Counts only, never text.
+/// </summary>
+public sealed record AnswerUsageRecord(
+    Guid Id, string ClientId, DateTimeOffset CreatedAt, string SearchMode, string ChatModel, int SourcesSent, bool ModelCalled,
+    DateTimeOffset CompletedAt, string Status, string? Provider, string? GenerationId, int? InputTokens, int? OutputTokens,
+    decimal? CostUsd, string? CostSource, bool? Refused, bool? Truncated, int? CitationsValid, int? CitationsDropped,
+    int? FirstTokenMs, int? TotalMs, string? ErrorCode)
+{
+    public static AnswerUsageRecord From(AnswerUsageStart start, AnswerUsageEnd end) => new(
+        start.Id, start.ClientId, start.CreatedAt, start.SearchMode, start.ChatModel, start.SourcesSent, start.ModelCalled,
+        end.CompletedAt, end.Status, end.Provider, end.GenerationId, end.InputTokens, end.OutputTokens, end.CostUsd,
+        end.CostSource, end.Refused, end.Truncated, end.CitationsValid, end.CitationsDropped, end.FirstTokenMs, end.TotalMs,
+        end.ErrorCode);
+}
+
+/// <summary>One UTC day's soft quota totals: CPU milliseconds and bytes sent.</summary>
+public sealed record QuotaDay(DateOnly Day, long CpuMs, long BytesOut);
+
+/// <summary>One UTC day's count of requests turned away for one reason.</summary>
+public sealed record RejectionDay(DateOnly Day, string Reason, int Count);
+
+/// <summary>What one flush sends: finished rows, and day totals. Every part is idempotent (see <see cref="UsageStore.FlushAsync"/>).</summary>
+public sealed record UsageFlush(IReadOnlyList<AnswerUsageRecord> Rows, IReadOnlyList<QuotaDay> Quota, IReadOnlyList<RejectionDay> Rejections)
+{
+    public bool IsEmpty => Rows.Count == 0 && Quota.Count == 0 && Rejections.Count == 0;
+}
+
+/// <summary>What startup_state() reports: the newest load, the schema version, and today's (UTC) cost and quota totals.</summary>
+public sealed record StartupState(Guid? LoadId, int? SchemaVersion, decimal CostUsd, long CpuMs, long BytesOut);
+
+/// <summary>
+/// Records one row per answer in answer_usage. The API keeps finished rows in its state file and writes them with
+/// <see cref="FlushAsync"/> (M3); <see cref="StartAsync"/> and <see cref="FinishAsync"/> are M2's insert-then-finish,
+/// whose 'started' rows a crash could leave behind (marked cancelled with error_code 'abandoned' by the startup sweep).
+/// The table has no foreign key to clients on purpose: a data reload must not delete usage history. Under row-level
+/// security (the app role), each write runs in a transaction set to its client, and only the security definer
+/// functions see every client's rows.
 /// </summary>
 public static class UsageStore
 {
@@ -87,6 +120,88 @@ public static class UsageStore
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes one flush in one transaction. Rows are upserted by id, each in a transaction set to its own client (so
+    /// row-level security checks the client ID, as on insert); quota and rejection totals go through set_quota_usage and
+    /// set_rejected_requests, which keep the greatest of the stored and the new day total. Sending the same flush twice
+    /// leaves the database as after the first.
+    /// </summary>
+    public static async Task FlushAsync(NpgsqlDataSource dataSource, UsageFlush flush, CancellationToken cancellationToken = default)
+    {
+        var bad = flush.Rows.FirstOrDefault(r => !FinalStatuses.Contains(r.Status));
+        if (bad is not null)
+        {
+            throw new ArgumentException($"Status must be one of {string.Join(", ", FinalStatuses)}, not '{bad.Status}'.", nameof(flush));
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        foreach (var client in flush.Rows.GroupBy(r => r.ClientId, StringComparer.Ordinal))
+        {
+            await Database.SetClientAsync(transaction, client.Key, cancellationToken);
+            foreach (var row in client)
+            {
+                await connection.ExecuteAsync(new CommandDefinition(
+                    """
+                    insert into answer_usage (
+                        id, client_id, created_at, completed_at, status, search_mode, chat_model, provider, generation_id,
+                        sources_sent, model_called, input_tokens, output_tokens, cost_usd, cost_source, refused, truncated,
+                        citations_valid, citations_dropped, first_token_ms, total_ms, error_code)
+                    values (
+                        @Id, @ClientId, @CreatedAt, @CompletedAt, @Status, @SearchMode, @ChatModel, @Provider, @GenerationId,
+                        @SourcesSent, @ModelCalled, @InputTokens, @OutputTokens, @CostUsd, @CostSource, @Refused, @Truncated,
+                        @CitationsValid, @CitationsDropped, @FirstTokenMs, @TotalMs, @ErrorCode)
+                    on conflict (id) do update set
+                        completed_at = excluded.completed_at, status = excluded.status, provider = excluded.provider,
+                        generation_id = excluded.generation_id, input_tokens = excluded.input_tokens,
+                        output_tokens = excluded.output_tokens, cost_usd = excluded.cost_usd, cost_source = excluded.cost_source,
+                        refused = excluded.refused, truncated = excluded.truncated, citations_valid = excluded.citations_valid,
+                        citations_dropped = excluded.citations_dropped, first_token_ms = excluded.first_token_ms,
+                        total_ms = excluded.total_ms, error_code = excluded.error_code
+                    """,
+                    row with { CreatedAt = row.CreatedAt.ToUniversalTime(), CompletedAt = row.CompletedAt.ToUniversalTime() },
+                    transaction, cancellationToken: cancellationToken));
+            }
+        }
+
+        // NpgsqlCommand rather than Dapper, so DateOnly goes over as a date.
+        foreach (var quota in flush.Quota)
+        {
+            await using var command = new NpgsqlCommand("select set_quota_usage($1, $2, $3)", connection, transaction)
+            {
+                Parameters = { new() { Value = quota.Day }, new() { Value = quota.CpuMs }, new() { Value = quota.BytesOut } },
+            };
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var rejection in flush.Rejections)
+        {
+            await using var command = new NpgsqlCommand("select set_rejected_requests($1, $2, $3)", connection, transaction)
+            {
+                Parameters = { new() { Value = rejection.Day }, new() { Value = rejection.Reason }, new() { Value = rejection.Count } },
+            };
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>startup_state(today): read when the API has no usable state file, and on the first start after a load.</summary>
+    public static async Task<StartupState> StartupStateAsync(NpgsqlDataSource dataSource, DateOnly today, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "select load_id, schema_version, cost_usd, cpu_ms, bytes_out from startup_state($1)", connection)
+        {
+            Parameters = { new() { Value = today } },
+        };
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new StartupState(
+            reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetInt32(1),
+            reader.GetDecimal(2), reader.GetInt64(3), reader.GetInt64(4));
     }
 
     /// <summary>

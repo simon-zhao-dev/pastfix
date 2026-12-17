@@ -35,8 +35,10 @@ public sealed record AnswerFinished(
     string? ErrorCode);
 
 /// <summary>
-/// Records one usage row per answer: started before the model is called, so a crash still leaves a record of the
-/// spend, and finished when the answer ends however it ends. The API's implementation writes to Postgres.
+/// Records one usage row per answer: started before the model is called, and finished when the answer ends however it
+/// ends. The API's implementation (the usage ledger) holds the start in memory, under a reservation of the daily cap,
+/// and makes the finished row durable in its state file before the answer's last event is sent; the row reaches
+/// Postgres straight away when the database is awake, else at the next flush.
 /// </summary>
 public interface IAnswerUsageRecorder
 {

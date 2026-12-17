@@ -11,6 +11,8 @@ const keywordOnly: HealthResponse = {
   searchModes: ['keyword'],
   embeddingModel: null,
   answers: false,
+  pausedUntil: null,
+  pauseReason: null,
 };
 const both: HealthResponse = { ...keywordOnly, searchMode: 'hybrid', searchModes: ['keyword', 'hybrid'] };
 

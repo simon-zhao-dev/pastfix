@@ -253,6 +253,38 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
     }
 
     [Fact]
+    public async Task Flush_as_the_app_role_upserts_by_id_and_keeps_the_greatest_day_totals()
+    {
+        await using var usage = await UsageDatabase.CreateAsync();
+        var day = DateOnly.FromDateTime(Noon.UtcDateTime);
+        var row = AnswerUsageRecord.From(Start("dental-clinic"), End(0.5m));
+        var other = AnswerUsageRecord.From(Start("law-office"), End(0.25m));
+        var flush = new UsageFlush([row, other], [new QuotaDay(day, 1000, 2000)], [new RejectionDay(day, "busy", 3)]);
+
+        // The same flush twice (a crash between the commit and the state file's rewrite), then smaller totals.
+        await UsageStore.FlushAsync(usage.App, flush);
+        await UsageStore.FlushAsync(usage.App, flush);
+        await UsageStore.FlushAsync(usage.App, new UsageFlush([], [new QuotaDay(day, 500, 3000)], [new RejectionDay(day, "busy", 1)]));
+
+        Assert.Equal(["dental-clinic", "law-office"], await usage.OwnerClientIds());
+        Assert.Equal("completed", await usage.OwnerStatus(row.Id));
+        await using var connection = await usage.App.OpenConnectionAsync();
+        var state = await connection.QuerySingleAsync<(decimal CostUsd, long CpuMs, long BytesOut)>(
+            "select cost_usd, cpu_ms, bytes_out from startup_state(@day)", new { day });
+        Assert.Equal((0.75m, 1000L, 3000L), state);
+        Assert.Equal(2L, (await UsageStore.UsageReportAsync(usage.App, day, day)).Sum(r => r.Answers));
+
+        // The counter tables are reached only through the functions.
+        foreach (var table in new[] { "quota_usage", "rejected_requests" })
+        {
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteScalarAsync<long>($"select count(*) from {table}"));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, ex.SqlState);
+        }
+
+        Assert.Equal(3, await usage.OwnerScalar<int>("select count from rejected_requests where reason = 'busy'"));
+    }
+
+    [Fact]
     public async Task Temp_tables_cannot_shadow_the_tables_the_functions_read()
     {
         await using var usage = await UsageDatabase.CreateAsync();
@@ -363,6 +395,12 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
         {
             await using var connection = await owner.OpenConnectionAsync();
             return (await connection.QueryAsync<string>("select distinct client_id from answer_usage order by client_id")).AsList();
+        }
+
+        public async Task<T> OwnerScalar<T>(string sql)
+        {
+            await using var connection = await owner.OpenConnectionAsync();
+            return (await connection.ExecuteScalarAsync<T>(sql))!;
         }
 
         public async ValueTask DisposeAsync()

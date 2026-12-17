@@ -666,7 +666,9 @@
           "searchMode",
           "embeddingModel",
           "searchModes",
-          "answers"
+          "answers",
+          "pausedUntil",
+          "pauseReason"
         ],
         "type": "object",
         "properties": {
@@ -702,6 +704,19 @@
           },
           "answers": {
             "type": "boolean"
+          },
+          "pausedUntil": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "pauseReason": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

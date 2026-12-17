@@ -113,6 +113,27 @@ public class SearchModeTests
     }
 
     [Fact]
+    public async Task Hybrid_outage_is_still_503_without_a_type()
+    {
+        // An embedding outage is not one of the pauses the app explains with a banner: no urn:pastfix type, and health
+        // doesn't report a pause.
+        await using var factory = new FailingOpenRouterFactory();
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var response = await http.GetAsync("/api/clients/dental-clinic/tickets/search?q=outlook%20not%20syncing");
+        var problem = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var health = await http.GetFromJsonAsync<HealthResponse>("/api/health");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.False(problem.TryGetProperty("type", out var type) && type.GetString()!.StartsWith("urn:pastfix:", StringComparison.Ordinal),
+            $"type: {type}");
+        Assert.Null(health!.PauseReason);
+        Assert.Null(health.PausedUntil);
+        Assert.Equal(["keyword", "hybrid"], health.SearchModes);
+    }
+
+    [Fact]
     public async Task Hybrid_server_answers_keyword_requests_with_keyword_rankings()
     {
         // ?mode=keyword on a hybrid server must rank exactly like the committed keyword snapshot, all questions.

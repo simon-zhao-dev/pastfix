@@ -1,0 +1,151 @@
+using Npgsql;
+using PastFix.Storage;
+
+namespace PastFix.Api;
+
+/// <summary>
+/// Every database call the API makes goes through here, so it knows when it last reached the database (Neon suspends
+/// its compute after 5 idle minutes, and each wake costs compute time, plan 6.7). From that it decides whether a
+/// finished answer's row is written straight through (the database was touched in the last 4 minutes, so it is still
+/// awake) or waits for the next flush; it counts wakes, and it runs the weekly touch. Health, search and lookups never
+/// come here.
+/// </summary>
+public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration config, TimeProvider time, ILogger<DatabaseActivity> logger)
+{
+    /// <summary>Touched more recently than this, the database is taken to be awake: well inside Neon's 5 idle minutes.</summary>
+    public static readonly TimeSpan AwakeWindow = TimeSpan.FromMinutes(4);
+
+    /// <summary>A call after this long without one wakes the database: Neon's idle timeout.</summary>
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>The weekly touch: with no call for this long, startup runs one select 1 (Neon's inactivity rule, plan 6.7).</summary>
+    public static readonly TimeSpan WeeklyTouchAfter = TimeSpan.FromDays(7);
+
+    private readonly Lock _lock = new();
+    private DateTimeOffset? _lastTouch;
+    private int _wakes;
+    private volatile bool _loginChecked = config.GetValue<bool>(KnowledgeBaseStartup.AllowPrivilegedLoginSetting);
+    private volatile bool _paused;
+
+    /// <summary>The last time a call reached the database (an error from the server counts: it was awake to send it).</summary>
+    public DateTimeOffset? LastTouch
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lastTouch;
+            }
+        }
+    }
+
+    /// <summary>Calls that found the database idle for over <see cref="IdleTimeout"/>, since this process started.</summary>
+    public int Wakes => Volatile.Read(ref _wakes);
+
+    public bool IsAwake => LastTouch is { } last && time.GetUtcNow() - last < AwakeWindow;
+
+    /// <summary>
+    /// Startup needed the database and couldn't reach it: answers are paused (<c>database-paused</c>) until the ledger's
+    /// recovery reaches it (<see cref="UsageLedger.TryRecoverAsync"/>). Search keeps working from the snapshot.
+    /// </summary>
+    public bool Paused => _paused;
+
+    public bool NeedsWeeklyTouch => LastTouch is not { } last || time.GetUtcNow() - last >= WeeklyTouchAfter;
+
+    /// <summary>The last touch the state file remembers, from an earlier process.</summary>
+    public void Restore(DateTimeOffset? lastTouch)
+    {
+        lock (_lock)
+        {
+            if (lastTouch > _lastTouch || _lastTouch is null)
+            {
+                _lastTouch = lastTouch;
+            }
+        }
+    }
+
+    public void Pause() => _paused = true;
+
+    public void Resume() => _paused = false;
+
+    /// <summary>
+    /// Runs <paramref name="work"/> against the database and records the touch. The first call of the process checks
+    /// that the login is not privileged (row-level security would not apply), unless that was explicitly allowed.
+    /// </summary>
+    public async Task<T> RunAsync<T>(Func<NpgsqlDataSource, CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!_loginChecked)
+            {
+                await RequireUnprivilegedLoginAsync(cancellationToken);
+                _loginChecked = true;
+            }
+
+            var result = await work(dataSource, cancellationToken);
+            Touched();
+            return result;
+        }
+        catch (PostgresException)
+        {
+            // The server answered, so it is awake, even though the call failed.
+            Touched();
+            throw;
+        }
+    }
+
+    public Task RunAsync(Func<NpgsqlDataSource, CancellationToken, Task> work, CancellationToken cancellationToken = default) =>
+        RunAsync(async (source, ct) =>
+        {
+            await work(source, ct);
+            return true;
+        }, cancellationToken);
+
+    /// <summary>One select 1, so the database counts as active (the weekly touch, and the check after a pause).</summary>
+    public Task TouchAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(async (source, ct) =>
+        {
+            await using var command = source.CreateCommand("select 1");
+            await command.ExecuteScalarAsync(ct);
+        }, cancellationToken);
+
+    private void Touched()
+    {
+        var now = time.GetUtcNow();
+        lock (_lock)
+        {
+            if (_lastTouch is not { } last || now - last > IdleTimeout)
+            {
+                _wakes++;
+                logger.LogInformation("Database call after {Idle} idle: counted as wake {Wakes}.",
+                    _lastTouch is { } l ? (now - l).ToString(@"d\.hh\:mm\:ss") : "an unknown time", _wakes);
+            }
+
+            _lastTouch = now;
+        }
+    }
+
+    /// <summary>
+    /// Row-level security does not apply to a superuser, a BYPASSRLS role or a table's owner, so serving as one would
+    /// silently turn client isolation off in the database. One wrong connection string is all it takes.
+    /// </summary>
+    private async Task RequireUnprivilegedLoginAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            select r.rolsuper or r.rolbypassrls,
+                   exists (select from pg_tables t where t.schemaname = 'public' and t.tableowner = current_user)
+            from pg_roles r where r.rolname = current_user
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken) && (reader.GetBoolean(0) || reader.GetBoolean(1)))
+        {
+            var username = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Username;
+            throw new InvalidOperationException(
+                $"ConnectionStrings:{Database.ConnectionStringName} connects as '{username}', which is a superuser, bypasses row-level "
+                + "security or owns the PastFix tables, so client isolation in the database would not apply. Serve as the app login "
+                + $"(pastfix_api) and keep the owner in ConnectionStrings:{Database.OwnerConnectionStringName}.");
+        }
+    }
+}

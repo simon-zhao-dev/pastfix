@@ -140,6 +140,28 @@ public class AnswerIsolationTests
         Assert.Equal("dental-clinic", Assert.Single(await UsageRowsAsync(factory)).ClientId);
     }
 
+    [Fact]
+    public async Task Pending_rows_keep_their_guarded_client_id()
+    {
+        // The database is asleep, so the row waits in the state file: under the guarded ID, not the request's text.
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon());
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 10, null), Finish("stop"));
+        await using var factory = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        UsageLedgerTests.Asleep(time);
+
+        await AnswerAsync(http, "DENTAL-CLINIC%20", OutlookQuestion);
+
+        Assert.Equal("dental-clinic", Assert.Single((await Api.StateFile.ReadAsync(dir))!.Pending).ClientId);
+        Assert.Empty(await UsageRowsAsync(factory));
+
+        // The flush writes it in a transaction set to that client, so row-level security checks the ID once more.
+        Assert.True(await factory.Ledger.FlushAsync());
+        Assert.Equal("dental-clinic", Assert.Single(await UsageRowsAsync(factory)).ClientId);
+    }
+
     private static readonly Regex Block = new("<source id=\"(?<id>[^\"]+)\"[^>]*>\n(?<body>.*?)\n</source>", RegexOptions.Singleline);
 
     private static List<(string Id, string Body)> SourceBlocks(string prompt) =>

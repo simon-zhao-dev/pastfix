@@ -8,8 +8,9 @@ using PastFix.Storage;
 namespace PastFix.Api;
 
 /// <summary>
-/// Builds the knowledge bases (<see cref="SearchModes"/>) the API serves, from Postgres, before the first request. Any setting,
-/// database or data problem stops startup with a message that says what to do, instead of failing requests later.
+/// Builds the knowledge bases (<see cref="SearchModes"/>) the API serves, from the snapshot or from Postgres, and restores
+/// the usage ledger, before the first request. Any setting, database or data problem stops startup with a message that
+/// says what to do, instead of failing requests later.
 /// </summary>
 public static class KnowledgeBaseStartup
 {
@@ -25,6 +26,12 @@ public static class KnowledgeBaseStartup
     /// <summary>Only for tests that deliberately serve as the owner. Never set in production or launchSettings.</summary>
     public const string AllowPrivilegedLoginSetting = "Database:AllowPrivilegedLogin";
 
+    /// <summary>The load the knowledge snapshot must match (an app setting on App Service, set by the load workflow).</summary>
+    public const string LoadIdSetting = "PASTFIX_LOAD_ID";
+
+    /// <summary>The highest migration the database has (set by the load workflow). Behind this build's: degraded mode.</summary>
+    public const string SchemaVersionSetting = "PASTFIX_SCHEMA_VERSION";
+
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
     /// <summary>
@@ -35,6 +42,8 @@ public static class KnowledgeBaseStartup
     {
         // One data source for the app's lifetime: startup reads the knowledge base through it, answers write usage rows.
         services.AddSingleton(sp => Database.CreateDataSource(ConnectionStringFrom(sp.GetRequiredService<IConfiguration>())));
+        services.AddSingleton<DatabaseActivity>();
+        services.AddSingleton(sp => StateDirectory.From(sp.GetRequiredService<IConfiguration>()));
 
         services.AddSingleton<Holder>();
         services.AddSingleton(sp => sp.GetRequiredService<Holder>().Modes
@@ -63,6 +72,13 @@ public static class KnowledgeBaseStartup
         return services;
     }
 
+    /// <summary>
+    /// Startup (plan 3.5): read the state file; take the knowledge base from the snapshot when PASTFIX_LOAD_ID names one
+    /// that checks out, else read it from the database under row-level security and write a new snapshot; start in
+    /// degraded mode when PASTFIX_SCHEMA_VERSION is behind; seed today's spend from the database only when there is no
+    /// usable state file. With a matching snapshot and a state file, startup doesn't touch the database (except for the
+    /// weekly touch).
+    /// </summary>
     public static async Task InitializeAsync(WebApplication app, CancellationToken cancellationToken = default)
     {
         var config = app.Configuration;
@@ -82,64 +98,214 @@ public static class KnowledgeBaseStartup
 
         // An unknown OpenRouter:ChatModel stops startup too; a missing key only turns answers off.
         var answers = app.Services.GetRequiredService<AnswerAvailability>();
+        var loadIdSetting = LoadIdFrom(config);
+        var requiredSchema = SchemaMigrator.Scripts[^1].Version;
+        var schemaSetting = SchemaVersionFrom(config);
+        var degraded = schemaSetting < requiredSchema;
 
-        var connectionString = ConnectionStringFrom(config);
-        var dataSource = app.Services.GetRequiredService<NpgsqlDataSource>();
-        var target = new NpgsqlConnectionStringBuilder(connectionString);
+        var target = new NpgsqlConnectionStringBuilder(ConnectionStringFrom(config));
         var where = $"database '{target.Database}' on {target.Host}:{target.Port}";
+        var directory = app.Services.GetRequiredService<StateDirectory>();
+        var database = app.Services.GetRequiredService<DatabaseActivity>();
+        var ledger = app.Services.GetRequiredService<UsageLedger>();
+        var pauses = app.Services.GetRequiredService<AnswerPauses>();
+        var time = app.Services.GetRequiredService<TimeProvider>();
+        if (directory.Temporary)
+        {
+            app.Lifetime.ApplicationStopped.Register(() => DeleteQuietly(directory.Path));
+        }
+
+        var loadedNow = await LoadDataFolderIfSetAsync(app, target, where, cancellationToken);
+
+        // 1. The state file.
+        var state = await StateFile.ReadAsync(directory.Path);
+        if (state is null && StateFile.Exists(directory.Path))
+        {
+            app.Logger.LogWarning("Neither {State} nor its .prev copy passes its checks; today's spend is seeded from the database.",
+                directory.StateFilePath);
+        }
+
+        // 2. The knowledge base: the snapshot when it matches the setting (never right after a load), else the database.
+        IReadOnlyList<ClientData>? rows = null;
+        var source = "";
+        if (!loadedNow && hybrid is null && loadIdSetting is { } loadId)
+        {
+            rows = KnowledgeSnapshot.TryRead(directory.SnapshotPath(loadId), loadId);
+            source = $"the snapshot of load {loadId}";
+            if (rows is null)
+            {
+                app.Logger.LogInformation("No usable snapshot of load {LoadId}: reading the {Where} once.", loadId, where);
+            }
+        }
+
+        if (rows is null)
+        {
+            try
+            {
+                rows = await ReadDatabaseAsync(app, database, directory, hybrid, loadIdSetting, degraded, time, where, cancellationToken);
+                source = $"the {where}";
+            }
+            catch (NpgsqlException ex) when (ex is not PostgresException)
+            {
+                // Neon's compute may be used up for the month: search from the newest snapshot, answers paused.
+                if (hybrid is not null || NewestSnapshot(directory) is not { } fallback)
+                {
+                    throw Unreachable(where, ex);
+                }
+
+                app.Logger.LogError("Could not reach the {Where} ({Message}). Serving search from {Snapshot}; answers are paused.",
+                    where, ex.Message, fallback.Path);
+                rows = fallback.Rows;
+                source = $"the snapshot of load {fallback.LoadId} (the database is unreachable)";
+                database.Pause();
+            }
+        }
+
+        // 3. Degraded mode, and 4. the spend: from the state file, or from the database when there is none.
+        if (degraded)
+        {
+            pauses.UpdatePending = true;
+            if (state is not null)
+            {
+                ledger.Restore(state, writable: false);
+            }
+            else
+            {
+                ledger.ReadOnly();
+            }
+
+            app.Logger.LogWarning(
+                "{Setting} is {Version}, but this build needs schema {Required}: answers are paused (update-pending) until the "
+                + "load workflow migrates the database and updates the setting. Search works.",
+                SchemaVersionSetting, schemaSetting, requiredSchema);
+        }
+        else if (state is not null)
+        {
+            ledger.Restore(state);
+        }
+        else if (!database.Paused)
+        {
+            await SeedAsync(app, ledger, database, time, where, cancellationToken);
+        }
+
+        if (!degraded && !database.Paused && database.NeedsWeeklyTouch)
+        {
+            await WeeklyTouchAsync(app, database);
+        }
+
+        // So the next start finds today's spend (and the touch) without the database.
+        await ledger.SaveAsync();
+
+        // Rows an earlier process left pending go out now if startup woke the database anyway.
+        if (database.IsAwake && ledger.Pending.Count > 0)
+        {
+            try
+            {
+                await ledger.FlushAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                app.Logger.LogWarning("Could not flush the pending usage at startup ({Message}); the next flush will.", ex.Message);
+            }
+        }
+
+        var holder = app.Services.GetRequiredService<Holder>();
+        // Keyword is always built (it ignores vectors), so it works while the embedding service is down.
+        var keyword = KnowledgeBase.Build(rows);
+        holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
+        holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
+        app.Logger.LogInformation(
+            "Serving {Count} clients from {Source}, {Mode} search by default{Model}. {Answers}",
+            keyword.Clients.Count, source, mode.ToString().ToLowerInvariant(),
+            hybrid is null ? "" : $" with {hybrid.Model.Name}",
+            answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
+    }
+
+    // When Database:LoadDataFolderOnStartup is set (Development): migrate and load data/ as the owner, as `load` does.
+    private static async Task<bool> LoadDataFolderIfSetAsync(
+        WebApplication app, NpgsqlConnectionStringBuilder target, string where, CancellationToken cancellationToken)
+    {
+        var config = app.Configuration;
+        if (!config.GetValue<bool>(LoadDataFolderSetting))
+        {
+            return false;
+        }
+
+        var owner = config.GetConnectionString(Database.OwnerConnectionStringName);
+        if (string.IsNullOrWhiteSpace(owner))
+        {
+            throw new InvalidOperationException(
+                $"{LoadDataFolderSetting} is set, but ConnectionStrings:{Database.OwnerConnectionStringName} is not. Migrations and "
+                + $"loading run as the database owner, never as the app login. Set it, or unset {LoadDataFolderSetting} and run "
+                + $"`{Database.LoadCommand}`.");
+        }
+
+        var dataRoot = DataFolder.Resolve(config["DataPath"]);
+        var clients = DataLoader.ReadDataFolder(dataRoot);
         try
         {
-            if (config.GetValue<bool>(LoadDataFolderSetting))
+            // The app login is the user of ConnectionStrings:PastFix, unless that is the owner itself.
+            var appLogin = target.Username;
+            await using var ownerSource = Database.CreateDataSource(owner);
+            var ownerUser = new NpgsqlConnectionStringBuilder(owner).Username;
+            await DataLoader.MigrateAndLoadAsync(
+                ownerSource, clients, string.Equals(appLogin, ownerUser, StringComparison.Ordinal) ? null : appLogin, cancellationToken);
+        }
+        catch (NpgsqlException ex) when (ex is not PostgresException)
+        {
+            throw Unreachable(where, ex);
+        }
+
+        app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
+        return true;
+    }
+
+    /// <summary>
+    /// The first start after a load (or without PASTFIX_LOAD_ID): the knowledge base under row-level security, one client
+    /// at a time, then a snapshot named after the newest load in the database. Only keyword mode is snapshotted: hybrid
+    /// mode always reads the database, vectors included.
+    /// </summary>
+    private static async Task<IReadOnlyList<ClientData>> ReadDatabaseAsync(
+        WebApplication app, DatabaseActivity database, StateDirectory directory, HybridSearchOptions? hybrid, Guid? loadIdSetting,
+        bool degraded, TimeProvider time, string where, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (degraded)
             {
-                var owner = config.GetConnectionString(Database.OwnerConnectionStringName);
-                if (string.IsNullOrWhiteSpace(owner))
-                {
-                    throw new InvalidOperationException(
-                        $"{LoadDataFolderSetting} is set, but ConnectionStrings:{Database.OwnerConnectionStringName} is not. Migrations and "
-                        + $"loading run as the database owner, never as the app login. Set it, or unset {LoadDataFolderSetting} and run "
-                        + $"`{Database.LoadCommand}`.");
-                }
-
-                var dataRoot = DataFolder.Resolve(config["DataPath"]);
-                var clients = DataLoader.ReadDataFolder(dataRoot);
-
-                // The app login is the user of ConnectionStrings:PastFix, unless that is the owner itself.
-                var appLogin = target.Username;
-                await using (var ownerSource = Database.CreateDataSource(owner))
-                {
-                    var ownerUser = new NpgsqlConnectionStringBuilder(owner).Username;
-                    await DataLoader.MigrateAndLoadAsync(
-                        ownerSource, clients, string.Equals(appLogin, ownerUser, StringComparison.Ordinal) ? null : appLogin, cancellationToken);
-                }
-
-                app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
+                // An older schema: only the knowledge tables, which every schema has. No sweep, no snapshot.
+                return await database.RunAsync((source, ct) => KnowledgeStore.ReadAsync(source, hybrid?.Model, ct), cancellationToken);
             }
 
-            if (!config.GetValue<bool>(AllowPrivilegedLoginSetting))
-            {
-                await RequireUnprivilegedLoginAsync(dataSource, target.Username, cancellationToken);
-            }
-
-            // Answers whose process died leave 'started' rows; close the old ones (the tables exist by now).
-            var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow();
-            var swept = await UsageStore.CancelAbandonedAsync(dataSource, now - AbandonedAnswerAge, now, cancellationToken);
+            // Answers whose process died under M2 can have left 'started' rows; close the old ones.
+            var now = time.GetUtcNow();
+            var swept = await database.RunAsync(
+                (source, ct) => UsageStore.CancelAbandonedAsync(source, now - AbandonedAnswerAge, now, ct), cancellationToken);
             if (swept > 0)
             {
                 app.Logger.LogWarning("Marked {Count} usage rows left 'started' by an earlier run as cancelled.", swept);
             }
 
+            var today = DateOnly.FromDateTime(now.UtcDateTime);
+            var startup = await database.RunAsync((source, ct) => UsageStore.StartupStateAsync(source, today, ct), cancellationToken);
+
             // Only the configured model's vectors are read; keyword mode reads none.
-            var rows = await KnowledgeStore.ReadAsync(dataSource, hybrid?.Model, cancellationToken);
-            var holder = app.Services.GetRequiredService<Holder>();
-            // Keyword is always built (it ignores vectors), so it works while the embedding service is down.
-            var keyword = KnowledgeBase.Build(rows);
-            holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
-            holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
-            app.Logger.LogInformation(
-                "Serving {Count} clients from the {Where}, {Mode} search by default{Model}. {Answers}",
-                keyword.Clients.Count, where, mode.ToString().ToLowerInvariant(),
-                hybrid is null ? "" : $" with {hybrid.Model.Name}",
-                answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
+            var rows = await database.RunAsync((source, ct) => KnowledgeStore.ReadAsync(source, hybrid?.Model, ct), cancellationToken);
+
+            if (loadIdSetting is { } expected && startup.LoadId != expected)
+            {
+                app.Logger.LogWarning(
+                    "{Setting} is {Expected}, but the newest load in the database is {Actual}. Serving the database's data; until "
+                    + "the setting names the database's load, every start reads the database again.",
+                    LoadIdSetting, expected, startup.LoadId?.ToString() ?? "none");
+            }
+
+            if (hybrid is null && startup.LoadId is { } loadId)
+            {
+                WriteSnapshot(app, directory, loadId, rows);
+            }
+
+            return rows;
         }
         // The sweep's function or a table is missing: the schema was never applied, or is older than this build.
         catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedFunction)
@@ -148,33 +314,118 @@ public static class KnowledgeBaseStartup
                 $"The {where} has no PastFix tables, or its schema is older than this build. Bring it up to date with "
                 + $"`{Database.LoadCommand}` (as the owner), or set {LoadDataFolderSetting} to true.", ex);
         }
-        catch (NpgsqlException ex) when (ex is not PostgresException)
+    }
+
+    private static void WriteSnapshot(WebApplication app, StateDirectory directory, Guid loadId, IReadOnlyList<ClientData> rows)
+    {
+        var path = directory.SnapshotPath(loadId);
+        try
         {
-            // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
-            throw new InvalidOperationException($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
+            KnowledgeSnapshot.Write(path, loadId, rows);
+            foreach (var (_, old) in directory.Snapshots().Where(s => s.LoadId != loadId))
+            {
+                DeleteQuietly(old);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only the next start's speed depends on it.
+            app.Logger.LogWarning("Could not write the snapshot {Path}: {Message}", path, ex.Message);
         }
     }
 
-    /// <summary>
-    /// Row-level security does not apply to a superuser, a BYPASSRLS role or a table's owner, so serving as one would
-    /// silently turn client isolation off in the database. One wrong connection string is all it takes.
-    /// </summary>
-    private static async Task RequireUnprivilegedLoginAsync(NpgsqlDataSource dataSource, string? username, CancellationToken cancellationToken)
+    // No usable state file: today's spend and quota totals from the database (at most 30 minutes behind).
+    private static async Task SeedAsync(
+        WebApplication app, UsageLedger ledger, DatabaseActivity database, TimeProvider time, string where, CancellationToken cancellationToken)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
-            """
-            select r.rolsuper or r.rolbypassrls,
-                   exists (select from pg_tables t where t.schemaname = 'public' and t.tableowner = current_user)
-            from pg_roles r where r.rolname = current_user
-            """, connection);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (await reader.ReadAsync(cancellationToken) && (reader.GetBoolean(0) || reader.GetBoolean(1)))
+        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        try
         {
-            throw new InvalidOperationException(
-                $"ConnectionStrings:{Database.ConnectionStringName} connects as '{username}', which is a superuser, bypasses row-level "
-                + "security or owns the PastFix tables, so client isolation in the database would not apply. Serve as the app login "
-                + $"(pastfix_api) and keep the owner in ConnectionStrings:{Database.OwnerConnectionStringName}.");
+            ledger.Seed(await database.RunAsync((source, ct) => UsageStore.StartupStateAsync(source, today, ct), cancellationToken));
+        }
+        catch (NpgsqlException ex) when (ex is not PostgresException)
+        {
+            // The knowledge base came from the snapshot, but today's spend isn't known: answers wait for the database.
+            app.Logger.LogError("Could not reach the {Where} to seed today's spend ({Message}); answers are paused.", where, ex.Message);
+            database.Pause();
+        }
+    }
+
+    private static async Task WeeklyTouchAsync(WebApplication app, DatabaseActivity database)
+    {
+        try
+        {
+            await database.TouchAsync();
+            app.Logger.LogInformation("Weekly touch: the database had not been reached for {Days} days.", DatabaseActivity.WeeklyTouchAfter.TotalDays);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            app.Logger.LogWarning("The weekly touch could not reach the database: {Message}", ex.Message);
+        }
+    }
+
+    // The newest snapshot that checks out, whatever its load: what search falls back to when the database is unreachable.
+    private static (Guid LoadId, string Path, IReadOnlyList<ClientData> Rows)? NewestSnapshot(StateDirectory directory)
+    {
+        foreach (var (loadId, path) in directory.Snapshots())
+        {
+            if (KnowledgeSnapshot.TryRead(path, loadId) is { } rows)
+            {
+                return (loadId, path, rows);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>PASTFIX_LOAD_ID: the load the snapshot must match, set by the load workflow. Null when unset.</summary>
+    private static Guid? LoadIdFrom(IConfiguration config)
+    {
+        var value = config[LoadIdSetting];
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return Guid.TryParse(value, out var id)
+            ? id
+            : throw new InvalidOperationException($"{LoadIdSetting} is '{value}', which is not a load ID (a UUID). The load command prints it.");
+    }
+
+    /// <summary>PASTFIX_SCHEMA_VERSION: the highest migration applied, set by the load workflow. Null when unset.</summary>
+    private static int? SchemaVersionFrom(IConfiguration config)
+    {
+        var value = config[SchemaVersionSetting];
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
+            ? version
+            : throw new InvalidOperationException($"{SchemaVersionSetting} is '{value}', which is not a schema version. The load command prints it.");
+    }
+
+    // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
+    private static InvalidOperationException Unreachable(string where, NpgsqlException ex) =>
+        new($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
+
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left for the system's temp cleanup.
         }
     }
 
