@@ -4,7 +4,9 @@ import type { SourceRef } from '../../api/api-client';
 import { AnswerView } from '../../components/answer-view/answer-view';
 import { CitationPanel } from '../../components/citation-panel/citation-panel';
 import { Composer } from '../../components/composer/composer';
+import { pauseMessage } from '../../components/wake-banner/wake-banner';
 import { SearchModeToggle } from '../../components/search-mode-toggle/search-mode-toggle';
+import { ApiStatusStore } from '../../state/api-status.store';
 import { ChatStore } from '../../state/chat.store';
 import { SessionStore } from '../../state/session.store';
 
@@ -20,13 +22,25 @@ const NO_ANSWERS = 'Answers are unavailable on this server (no OpenRouter key). 
 })
 export class ChatPage {
   private readonly session = inject(SessionStore);
+  private readonly status = inject(ApiStatusStore);
   protected readonly chat = inject(ChatStore);
 
   readonly clientId = input.required<string>();
   protected readonly name = computed(() => this.session.clientName(this.clientId()) ?? this.clientId());
-  protected readonly unavailable = computed(() =>
-    this.session.health.hasValue() && !this.session.health.value().answers ? NO_ANSWERS : null,
-  );
+  /** Why the box is off: the server is starting, the demo is paused, or answers aren't configured. */
+  protected readonly unavailable = computed(() => {
+    const pause = this.status.pause();
+    if (pause) {
+      return pauseMessage(pause.reason, pause.until);
+    }
+    if (this.status.state() === 'waking' || this.status.state() === 'checking') {
+      return 'Waiting for the demo server to wake up.';
+    }
+    if (this.status.state() === 'unreachable') {
+      return 'The demo server is not responding.';
+    }
+    return this.session.health.hasValue() && !this.session.health.value().answers ? NO_ANSWERS : null;
+  });
 
   /** Read by a screen reader when an answer ends; deltas are not announced. An error has its own role="alert". */
   protected readonly announcement = computed(() => {

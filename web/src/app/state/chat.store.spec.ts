@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import type { SearchMode } from '../api/api-client';
 import { ChatStore } from './chat.store';
+import { ApiStatusStore } from './api-status.store';
 import { SessionStore } from './session.store';
 
 const doneEvent = { type: 'done', refused: false, truncated: false, droppedCitations: 1, firstTokenMs: 1, totalMs: 2 };
@@ -16,12 +17,15 @@ function sse(...events: object[]): string {
   return events.map((e) => `event: ${(e as { type: string }).type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 }
 
+const notePause = vi.fn();
+
 function setup(mode: SearchMode = 'keyword') {
   TestBed.configureTestingModule({
     providers: [
       provideHttpClient(),
       ChatStore,
       { provide: SessionStore, useValue: { searchMode: () => mode } },
+      { provide: ApiStatusStore, useValue: { notePause } },
     ],
   });
   const store = TestBed.inject(ChatStore);
@@ -150,5 +154,96 @@ describe('ChatStore', () => {
     expect(store.turns()).toHaveLength(1);
     store.stop();
     await asked;
+  });
+
+  describe('limited answers', () => {
+    const runbookHit = { runbookId: 'outlook', title: 'Outlook sync', section: 'Quick checks', excerpt: 'x', path: 'p', score: 1 };
+    const ticketHit = { ticketId: 'DC-1042', title: 'Mailbox stuck', opened: 'd', category: 'c', description: 'd', resolution: 'r', score: 1 };
+
+    function limited(type: string, status: number, detail: string, retryAfter?: string) {
+      const calls: string[] = [];
+      fetchSpy.mockImplementation((url: unknown) => {
+        const href = String(url);
+        calls.push(href);
+        if (href.includes('/answers')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ type, status, detail }), {
+              status,
+              headers: { 'Content-Type': 'application/problem+json', ...(retryAfter ? { 'Retry-After': retryAfter } : {}) },
+            }),
+          );
+        }
+        return Promise.resolve(Response.json(href.includes('/runbooks/') ? [runbookHit] : [ticketHit]));
+      });
+      return calls;
+    }
+
+    async function settle(store: ChatStore) {
+      for (let i = 0; i < 50 && store.current()?.fallback?.status !== 'done'; i++) {
+        await new Promise((r) => setTimeout(r));
+      }
+    }
+
+    beforeEach(() => notePause.mockClear());
+
+    it('answer 429 shows the detail and keyword results', async () => {
+      const detail = '10 answers an hour per visitor. You can ask again in about 23 minutes.';
+      const calls = limited('urn:pastfix:problem:answer-limit', 429, detail, '1380');
+      const store = setup();
+      await store.ask('How do I fix Outlook sync?');
+      await settle(store);
+
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: detail });
+      expect(store.current()?.fallback?.status).toBe('done');
+      expect(store.current()?.fallback?.sources.map((s) => s.id)).toEqual(['outlook#Quick checks', 'DC-1042']);
+      expect(calls.filter((c) => c.includes('/search'))).toEqual([
+        '/api/clients/dental-clinic/runbooks/search?q=How%20do%20I%20fix%20Outlook%20sync%3F&max=3&mode=keyword',
+        '/api/clients/dental-clinic/tickets/search?q=How%20do%20I%20fix%20Outlook%20sync%3F&max=3&mode=keyword',
+      ]);
+      expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:answer-limit', 1380);
+    });
+
+    it('daily-cap 503 shows the detail and keyword results', async () => {
+      limited('urn:pastfix:problem:daily-cap', 503, "The demo has used today's budget.", '3600');
+      const store = setup();
+      await store.ask('q');
+      await settle(store);
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: "The demo has used today's budget." });
+      expect(store.current()?.fallback?.sources).toHaveLength(2);
+      expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:daily-cap', 3600);
+    });
+
+    it('busy and daily-quota show the detail without keyword results', async () => {
+      for (const type of ['busy', 'daily-quota']) {
+        const calls = limited(`urn:pastfix:problem:${type}`, type === 'busy' ? 429 : 503, `detail ${type}`, '5');
+        const store = setup();
+        await store.ask('q');
+        expect(store.current()).toMatchObject({ status: 'error', errorMessage: `detail ${type}` });
+        expect(store.current()?.fallback).toBeFalsy();
+        expect(calls).toHaveLength(1);
+        TestBed.resetTestingModule();
+      }
+    });
+
+    it('an OpenRouter-outage 503 (no type) stays a plain error', async () => {
+      const calls = limited(null as unknown as string, 503, 'The embedding service is unavailable.');
+      const store = setup();
+      await store.ask('q');
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: 'The embedding service is unavailable.' });
+      expect(calls).toHaveLength(1);
+    });
+
+    it('answers are never retried', async () => {
+      vi.useFakeTimers();
+      try {
+        const calls = limited('urn:pastfix:problem:answer-limit', 429, 'limit');
+        const store = setup();
+        await store.ask('q');
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(calls.filter((c) => c.includes('/answers'))).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

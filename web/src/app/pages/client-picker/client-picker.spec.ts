@@ -27,8 +27,9 @@ async function openPicker() {
   });
   const http = TestBed.inject(HttpTestingController);
   const harness = await RouterTestingHarness.create('/');
-  http.expectOne('/api/clients').flush(clients);
   http.expectOne('/api/health').flush(health);
+  harness.detectChanges();
+  http.expectOne('/api/clients').flush(clients);
   await harness.fixture.whenStable();
   harness.detectChanges();
   return harness;

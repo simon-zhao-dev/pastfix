@@ -53,6 +53,15 @@ describe('readAnswer', () => {
     }
   });
 
+  it('carries the problem type and Retry-After', async () => {
+    const response = new Response(JSON.stringify({ type: 'urn:pastfix:problem:daily-cap', detail: 'd' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '120' },
+    });
+    const error = await read(fetchReturning(response)).catch((e) => e);
+    expect(error).toMatchObject({ problemType: 'urn:pastfix:problem:daily-cap', retryAfter: 120, status: 503 });
+  });
+
   it('yields an error event and then ends', async () => {
     const events = await read(fetchReturning(stream(sse({ type: 'error', code: 'timeout', message: 'Too slow.' }))));
     expect(events).toEqual([{ type: 'error', code: 'timeout', message: 'Too slow.' }]);
