@@ -1,0 +1,153 @@
+<section class="admin">
+  <h1>Usage</h1>
+  @switch (view()) {
+    @case ('unavailable') {
+      <p role="status">The admin page is not available on this site.</p>
+    }
+    @case ('starting') {
+      <p role="status">Starting...</p>
+    }
+    @case ('signed-out') {
+      <p>Sign in with your Microsoft account to see usage.</p>
+      <button type="button" (click)="signIn()">Sign in</button>
+    }
+    @case ('loading') {
+      <p role="status">Loading usage...</p>
+    }
+    @case ('forbidden') {
+      <p role="alert">This account is not the admin.</p>
+      <button type="button" (click)="signOut()">Sign out</button>
+    }
+    @case ('failed') {
+      <p role="alert">{{ failure() }}</p>
+      <button type="button" (click)="load()">Try again</button>
+    }
+    @case ('ready') {
+      @if (usage(); as u) {
+        <p class="who">
+          Signed in as {{ account() }}. <button type="button" (click)="signOut()">Sign out</button>
+        </p>
+
+        <h2>Today ({{ u.today.day }})</h2>
+        <div class="meters">
+          @for (m of meters(); track m.label) {
+            <div class="meter">
+              <div class="meter-label">{{ m.label }}: {{ m.text }}</div>
+              <div class="track" role="img" [attr.aria-label]="m.label + ' ' + m.text">
+                <div class="fill" [style.width.%]="m.percent"></div>
+                @if (m.guard !== null) {
+                  <div class="guard" data-testid="guard-line" [style.left.%]="m.guard" title="The guard pauses the app here"></div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+        <dl class="facts">
+          <dt>Answers</dt>
+          <dd>{{ u.today.answers }} (completed {{ u.today.answered }}, refused {{ u.today.refused }}, failed {{ u.today.failed }}, cancelled {{ u.today.cancelled }}, abandoned {{ u.today.abandoned }})</dd>
+          <dt>Running now</dt>
+          <dd>{{ u.today.running }}</dd>
+          <dt>Usage rows pending</dt>
+          <dd>{{ u.today.pendingRows }}</dd>
+          <dt>Rejections</dt>
+          <dd>
+            @for (r of u.today.rejections; track r.reason; let last = $last) {
+              {{ r.reason }}: {{ r.count }}{{ last ? '' : ', ' }}
+            } @empty {
+              none
+            }
+          </dd>
+          <dt>Neon wakes</dt>
+          <dd>{{ u.today.neonWakes }}</dd>
+          <dt>Database size</dt>
+          <dd>{{ (u.today.databaseBytes / 1048576).toFixed(1) }} MB</dd>
+        </dl>
+
+        <h2>Last 30 days</h2>
+        <div class="scroll">
+          <table>
+            <caption class="sr">Per day</caption>
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                <th scope="col">Answers</th>
+                <th scope="col">Completed</th>
+                <th scope="col">Refused</th>
+                <th scope="col">Failed</th>
+                <th scope="col">Cancelled</th>
+                <th scope="col">Cost</th>
+                <th scope="col">Cost per answer</th>
+                <th scope="col">First token p50 / p95</th>
+                <th scope="col">Total p50 / p95</th>
+                <th scope="col">CPU</th>
+                <th scope="col">Sent</th>
+                <th scope="col">Keyword / hybrid</th>
+                <th scope="col">Rejected</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (d of u.days; track d.day) {
+                <tr>
+                  <th scope="row">{{ d.day }}</th>
+                  <td>{{ d.answers }}</td>
+                  <td>{{ d.answered }}</td>
+                  <td>{{ d.refused }}</td>
+                  <td>{{ d.failed }}</td>
+                  <td>{{ d.cancelled }}</td>
+                  <td>{{ money(d.costUsd) }}</td>
+                  <td>{{ money(d.costPerAnswer) }}</td>
+                  <td>{{ ms(d.firstTokenP50Ms) }} / {{ ms(d.firstTokenP95Ms) }}</td>
+                  <td>{{ ms(d.totalP50Ms) }} / {{ ms(d.totalP95Ms) }}</td>
+                  <td>{{ quota(d.cpuMs, u.today.cpuLimitMs) }}</td>
+                  <td>{{ quota(d.bytesOut, u.today.bytesLimit) }}</td>
+                  <td>{{ d.keywordAnswers }} / {{ d.hybridAnswers }}</td>
+                  <td>{{ d.rejected }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="14">No answers in this period.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Per client</h2>
+        <div class="scroll">
+          <table>
+            <caption class="sr">Per client</caption>
+            <thead>
+              <tr>
+                <th scope="col">Client</th>
+                <th scope="col">Answers</th>
+                <th scope="col">Completed</th>
+                <th scope="col">Refused</th>
+                <th scope="col">Failed</th>
+                <th scope="col">Cost</th>
+                <th scope="col">Cost per answer</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of u.clients; track c.clientId) {
+                <tr>
+                  <th scope="row">{{ c.clientId }}</th>
+                  <td>{{ c.answers }}</td>
+                  <td>{{ c.answered }}</td>
+                  <td>{{ c.refused }}</td>
+                  <td>{{ c.failed }}</td>
+                  <td>{{ money(c.costUsd) }}</td>
+                  <td>{{ money(c.costPerAnswer) }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7">No clients in this period.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <p class="note">
+          Azure's billed cost is not on this page. It should be $0.00; <code>check-free-tiers.sh</code> prints it. Neon's
+          compute hours are in the Neon console.
+        </p>
+      }
+    }
+  }
+</section>

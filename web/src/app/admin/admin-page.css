@@ -1,0 +1,15 @@
+.admin { max-width: 70rem; margin: 0 auto; padding: 1rem; }
+.who { color: var(--muted); }
+.meters { display: grid; gap: 0.75rem; max-width: 36rem; }
+.track { position: relative; height: 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
+.fill { height: 100%; background: var(--accent); border-radius: 0.2rem; }
+.guard { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 2px; background: var(--danger); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.facts dt { font-weight: 600; }
+.facts dd { margin: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 0.25rem 0.5rem; text-align: right; white-space: nowrap; }
+th[scope='row'], thead th:first-child { text-align: left; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.note { color: var(--muted); }
