@@ -80,11 +80,14 @@ What the free tiers cost in behaviour:
   awake). Neon stays awake for 5 minutes after every query, so a database touched on every answer could use the month
   up, and then it is suspended until the next month. So **neither answers nor startups wake Neon**, and health and
   search never touch the database:
-  - a small state file under `/home` holds today's spend, the quota counters, the rejection counts and unsaved
-    usage rows. It is written atomically after every answer and before the answer's `done` event, and read at
-    startup, so a restart keeps the daily cap;
-  - usage rows go to Neon straight away only if it was touched in the last 4 minutes, otherwise in batches at most
-    every 30 minutes;
+  - a small state file under `/home` holds today's spend, the quota counters and rejection counts (and earlier
+    days' until they are flushed), the unsaved usage rows, the time of the last flush and today's Neon wake count. It
+    is written atomically after every answer and before the answer's `done` event, and read at startup, so a restart
+    keeps the daily cap. If it can't be written, answers pause (`state-unwritable`) until a write works again;
+  - usage rows go to Neon straight away only if it was touched in the last 4 minutes. Otherwise they wait until the
+    oldest unflushed item is 30 minutes old and the last flush was 30 minutes ago, checked every minute and at
+    startup: the app unloads after 20 idle minutes, so a short visit's usage goes out with the next start. At most 48
+    flushes a day;
   - startup reads the knowledge base from a snapshot on `/home`, keyed by the app setting `PASTFIX_LOAD_ID` that the
     load workflow sets; it touches Neon only on the first start after a load, and once a week if nothing else did.
   Worst case: about 31 CU-hours a month (plan estimate); measured: `<measured CU-hours, from the Neon console>`.
@@ -103,7 +106,9 @@ per hour, 4 answers at once, 60 requests per minute and 600 per hour, 60 hybrid 
 demo). The quota guard and the Turnstile check come before the allowance, so they never spend it; an answer
 turned away after it (all slots busy, the daily cap, a failure before the stream starts) gives it back. The app also stops at the **$0.25 daily model cap**: today's
 spend plus a $0.0005 reserve for each running answer, so concurrent answers can't overshoot it. `/api/health` shows
-`answers`, `pausedUntil`, `pauseReason` and `challenge`.
+`answers`, `pausedUntil`, `pauseReason` (`daily-cap`, `daily-quota`, `update-pending`, `database-paused` or
+`state-unwritable`; the app shows a generic paused message for a reason it doesn't know) and `challenge`. `Limits:*`
+must all be positive, or the API refuses to start.
 
 ### Turnstile on answers
 
@@ -142,8 +147,10 @@ through a transaction pooler.
 
 `/admin` in the Angular app signs in with Microsoft Entra ID (MSAL, one tenant) and reads `GET /api/admin/usage`, which
 validates the token and the `PastFix.Admin` role of one assigned user. It shows today's cost against the cap, the
-quota use, answers by status, p50 and p95 timings, the rejections by reason, the Neon wake count, the database size
-and "IDs removed", per day and per client. It holds counts only. Without `Admin:TenantId` the routes aren't mapped.
+quota use, answers by status, p50 and p95 timings, the rejections by reason, today's Neon wake count (kept in the
+state file, so it survives restarts), the database size and "IDs removed", per day and per client. It holds counts
+only. Without `Admin:TenantId` the routes aren't mapped. `GET /api/admin/stream-test` (an SSE heartbeat for the
+task 16 check, no model call) is mapped only while `Admin:StreamTest` is true.
 
 ## Hybrid settings for milestone 1
 
@@ -416,7 +423,7 @@ the pre-registration commits (`31d9ea6`, `64ddb24`) must stay in the history of 
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/health` | `status`, `clients`, `searchMode` (the default, `keyword` or `hybrid`), `embeddingModel` (null in keyword mode), `searchModes` (the modes this server serves) and `answers` (false when no chat key is set or answers are paused), `pausedUntil` and `pauseReason` (`daily-cap`, `daily-quota`, `update-pending` or `database-paused`; null when not paused) and `challenge` (true when answers need a Turnstile token). Never touches the database |
+| `GET /api/health` | `status`, `clients`, `searchMode` (the default, `keyword` or `hybrid`), `embeddingModel` (null in keyword mode), `searchModes` (the modes this server serves) and `answers` (false when no chat key is set or answers are paused), `pausedUntil` and `pauseReason` (`daily-cap`, `daily-quota`, `update-pending`, `database-paused` or `state-unwritable`; null when not paused) and `challenge` (true when answers need a Turnstile token). Never touches the database |
 | `GET /api/clients` | Client IDs and names |
 | `GET /api/clients/{clientId}/runbooks/search?q=&max=` | Ranked runbook sections for one client |
 | `GET /api/clients/{clientId}/runbooks/{runbookId}?section=` | Full text of a runbook or one section |
@@ -436,7 +443,7 @@ can't reach the embedding service. Hybrid search never falls back to keywords on
 a 400 or 503 problem response, nothing reconnects (and pays for a second answer) by itself, the question stays out of
 URLs and logs, and `AbortController.abort()` cancels. It returns `200 text/event-stream`, or a problem response before
 the stream starts: `400` for an unknown client, a missing or too long question (over 1,000 characters) or a bad
-`mode`; `503` when hybrid embeddings are unavailable, answers are off (no chat key) or paused (the daily cap, the quota guard, an update pending, the database unreachable at startup, or the bot check unreachable; `Retry-After` when the end is known), `403` when the Turnstile check is needed (header `X-Turnstile-Token`), and `429` over the visitor's limits. Each event has an `event:`
+`mode`; `503` when hybrid embeddings are unavailable, answers are off (no chat key) or paused (the daily cap, the quota guard, an update pending, the database unreachable at startup (no answer, or Neon's limit errors), the state file unwritable, or the bot check unreachable; `Retry-After` when the end is known), `403` when the Turnstile check is needed (header `X-Turnstile-Token`), and `429` over the visitor's limits. Each event has an `event:`
 name and one line of JSON that also carries `type`:
 
 | Event | When | Data |
@@ -474,53 +481,94 @@ second layer (see "Row-level security" above).
 ## Deploy your own copy
 
 The pieces: a Neon project, two Entra app registrations (for the admin page), the Azure resources from `infra/` with
-`azd`, a few app settings, and optionally the GitHub workflows. Nothing here is created by CI: **CI never
-provisions**. Every Azure resource must pass `infra/scripts/check-free-tiers.sh`.
+`azd`, a Cloudflare Turnstile widget, a few app settings, and optionally the GitHub workflows. Nothing here is created
+by CI: **CI never provisions**. Every Azure resource must pass `infra/scripts/check-free-tiers.sh`. Do the steps in
+this order: the web build needs the Turnstile site key, which needs the static web app's host name.
 
 1. **Neon.** Create a Free project in `aws-us-east-1` (Neon's Azure regions are closed to new projects), Postgres 17,
    database `pastfix`, compute pinned to 0.25 CU (fixed, or autoscaling with min and max 0.25). Create the login role
-   `pastfix_api` with a password (the load grants it `pastfix_app`). You need two strings: the **direct** endpoint with
-   the owner role (for the load; session locks don't work through PgBouncer) and the **pooled** endpoint with
-   `pastfix_api` (for the app).
+   `pastfix_api` with a password (the load grants it `pastfix_app`). You need two connection strings, both in
+   Npgsql's `key=value` form with verified TLS and channel binding:
+
+   ```text
+   owner, DIRECT host (for the load; session locks don't work through PgBouncer):
+     Host=ep-<name>.us-east-1.aws.neon.tech;Database=pastfix;Username=<owner role>;Password=<password>;SSL Mode=VerifyFull;Channel Binding=Require
+   pastfix_api, POOLED host (the same host with -pooler; for the app):
+     Host=ep-<name>-pooler.us-east-1.aws.neon.tech;Database=pastfix;Username=pastfix_api;Password=<password>;SSL Mode=VerifyFull;Channel Binding=Require
+   ```
+
+   Neon's console shows a `postgresql://user:password@host/db?sslmode=require` URI. Npgsql (11.0, the version used
+   here) does not accept URIs at all, so convert it to the form above. The API sets `SSL Mode=VerifyFull` and
+   `Channel Binding=Require` on its own string anyway when `Database__Pooler` is true (Bicep sets it), plus the pool
+   settings; the owner string is used as written, so it must include them.
 2. **Entra.** `infra/scripts/entra-admin-apps.sh <azd environment name>` creates (or updates) the "PastFix API" and
-   "PastFix Admin SPA" registrations, assigns you the `PastFix.Admin` role, and prints the values for `azd env set`
-   and the GitHub variables. It needs `az login`, creates no secret and changes nothing in Azure. Run it again after
-   `azd provision`, when the static web app's host name is known.
-3. **Azure.** `azd env new <name>`, set `AZURE_LOCATION`, `ALERT_EMAIL` and the admin values (`ADMIN_TENANT_ID`, `ADMIN_API_CLIENT_ID`, `ADMIN_OBJECT_ID`), then `azd up`
-   (`azd provision`, then `azd deploy`). Bicep creates the F1 plan and web app (HTTPS only, FTPS off, TLS 1.2,
-   health check `/api/health`, 25 MB of file logs for 3 days), the Free Static Web App, a $1 budget alert, and a
-   user-assigned deploy identity with federated credentials for the GitHub environments `production` and `database`
-   (Website Contributor on the web app, a custom role on the static web app that can only read it and get its
-   deployment token, so a compromised workflow can't change its SKU, and Reader on the resource group).
-   `preprovision.sh` records whether the web app exists, so a re-provision merges its settings with the ones you
-   set by hand instead of wiping them. `write-web-config.sh` writes the app's `config.json` and the Static Web Apps
-   headers (a CSP naming the API host).
-4. **Cloudflare Turnstile.** Add a widget (free) for the static web app's host name. The **secret key** is the app
-   setting in the next step; the **site key** is not secret and goes to the web app as the GitHub variable `TURNSTILE_SITE_KEY`
-   (or `azd env set`), where `write-web-config.sh` puts it in `config.json`.
+   "PastFix Admin SPA" registrations, assigns you the `PastFix.Admin` role, and prints the `azd env set` lines for
+   `ADMIN_TENANT_ID`, `ADMIN_SPA_CLIENT_ID`, `ADMIN_API_CLIENT_ID` and `ADMIN_OBJECT_ID` (the web build needs the
+   tenant and both client IDs, or none) and the GitHub variables. It needs `az login`, creates no secret and changes
+   nothing in Azure.
+3. **Azure resources.** `azd env new <name>`, set `AZURE_LOCATION`, `ALERT_EMAIL` and the four admin values from
+   step 2, then `azd provision` (not `azd up` yet). Bicep creates the F1 plan and web app (HTTPS only, FTPS off, FTP
+   and SCM basic-auth publishing off, TLS 1.2, health check `/api/health`, 25 MB of file logs for 3 days), the Free
+   Static Web App, a $1 budget alert, and a user-assigned deploy identity with federated credentials for the GitHub
+   environments `production` and `database` (Website Contributor on the web app, a custom role on the static web app
+   that can only read it and get its deployment token, so a compromised workflow can't change its SKU, and Reader on
+   the resource group). `preprovision.sh` records whether the web app exists, so a re-provision merges its settings
+   with the ones you set by hand instead of wiping them. Then run `entra-admin-apps.sh` again: it now finds
+   `SWA_HOSTNAME` and adds the web redirect URI.
+4. **Cloudflare Turnstile.** Add a widget (free) for the static web app's host name (`azd env get-values | grep
+   SWA_HOSTNAME`). Then `azd env set TURNSTILE_SITE_KEY <site key>` (it is not secret; also the GitHub variable
+   `TURNSTILE_SITE_KEY` for the deploy job). The **secret key** is an app setting in the next step. Bicep turns
+   Turnstile on for the API (`Turnstile__Enabled=true`), so the web build refuses to run without the site key: a
+   page without the widget would get a 403 on every question.
 5. **App settings** (by hand, never in Bicep or CI):
 
    ```bash
    az webapp config appsettings set -g <resource group> -n <web app> --settings \
      "OpenRouter__ApiKey=<a demo-only key with a 5 dollar credit limit>" \
-     "ConnectionStrings__PastFix=<pastfix_api, pooled endpoint>" \
+     "ConnectionStrings__PastFix=Host=ep-<name>-pooler.us-east-1.aws.neon.tech;Database=pastfix;Username=pastfix_api;Password=<password>;SSL Mode=VerifyFull;Channel Binding=Require" \
      "Turnstile__SecretKey=<Turnstile secret key>"
    ```
 
    Bicep sets the rest (`Search__Mode=keyword`, `Database__Pooler=true`, `State__Path=/home/pastfix`, the limits,
    CORS, the `Admin__*` and `Turnstile__*` settings).
-6. **Load the data.** Locally: `dotnet run --project src/PastFix.Cli -- load --ConnectionString "<owner, direct>" --app-login pastfix_api`,
+6. **Deploy.** `azd deploy` publishes the API and the web app; `write-web-config.sh` (the web build's hook) writes
+   the app's `config.json` (the API origin, the admin settings, the Turnstile site key) and the Static Web Apps headers
+   (a CSP naming the API host).
+7. **Load the data.** Locally: `dotnet run --project src/PastFix.Cli -- load --ConnectionString "<owner, direct>" --app-login pastfix_api`,
    then set `PASTFIX_LOAD_ID` and `PASTFIX_SCHEMA_VERSION` from its last line. Or, in GitHub, the manual **Load**
    workflow does both.
-7. **GitHub (optional).** Create the environments `production` (deployment branch `main`) and `database` (required
-   reviewer, deployment branch `main`, secret `NEON_OWNER_CONNECTION_STRING`: the direct owner string). Set the
-   repository variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
+
+   **Until steps 5 and 7 are done, the API restarts in a loop**, and that is expected: without
+   `ConnectionStrings__PastFix` startup stops at once, and with it but before the load there are no tables (and no
+   snapshot), so it stops again. App Service keeps restarting it, and it heals by itself once the connection string
+   is set and the load has run (the load's settings change restarts it one last time).
+8. **GitHub (optional).** Create the environments `production` (deployment branch `main`) and `database` (required
+   reviewer, deployment branch `main`, secret `NEON_OWNER_CONNECTION_STRING`: the direct owner string, as in step 1).
+   Set the repository variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
    `ADMIN_TENANT_ID`, `ADMIN_SPA_CLIENT_ID`, `ADMIN_API_CLIENT_ID`, `TURNSTILE_SITE_KEY`, `API_BASE_URL` (for
    `keepalive.yml`) and, last, `DEPLOY_ENABLED=true`; optionally `COLD_START_SECONDS`. Then a push to `main` runs the
    **deploy** job: after every other job passes, it logs in with OIDC (no secret), runs `check-free-tiers.sh`,
-   zip-deploys the API, records the commit in `PASTFIX_DEPLOYED_SHA`, deploys the web app and smoke-tests the API
-   (`smoke-azure.sh`, which asks no real question). It warns when `src/PastFix.Storage/Sql` or `data` changed since
-   the last deploy, which needs the Load workflow.
+   zip-deploys the API, records the commit in `PASTFIX_DEPLOYED_SHA`, deploys the web app and smoke-tests the API and
+   the web host (`smoke-azure.sh` with both origins, which asks no real question; while answers are legitimately
+   paused it skips the answer check and prints the reason). It warns when `src/PastFix.Storage/Sql` or `data` changed
+   since the last deploy, which needs the Load workflow.
+
+**Removing it.** `azd down` deletes the resource group and everything in it. It does not delete: the custom role
+definition "PastFix static web app deployer (<resource group>)" (role definitions are stored at the subscription;
+it is free, and `az role definition delete --name "<that name>"` removes it), the Neon project, the Entra app
+registrations, the Turnstile widget, and the GitHub environments, variables and secrets.
+
+**Still to measure on Azure (task 16).** Besides the checks in `smoke-azure.sh`:
+
+- **SSE through App Service:** set the app setting `Admin__StreamTest=true`, then with an admin token
+  `curl -N -H "Authorization: Bearer <token>" <api>/api/admin/stream-test?seconds=120` (an SSE comment every 5 s for
+  2 minutes, then one a minute up to 5 minutes, then `done`; no model call). It shows whether the 230 second limit is
+  on idle time or on the whole response. Remove the setting afterwards.
+- **The quota meter counts only response bytes** (plus 400 bytes each for headers and framing). Outbound traffic to
+  OpenRouter, Cloudflare and Neon also counts against F1's 165 MB but isn't seen by the app: compare the guard's
+  figure with the `BytesSent` metric and adjust the 80% line if needed.
+- **Overlapping containers during a restart** may both write `state.json` for a moment (the last writer wins, so a
+  few seconds of counts can be lost). Observe it in the restart and deploy checks.
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
 `cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API) and

@@ -1,6 +1,7 @@
 // The free Azure resources for the public demo (plan 3.1): one resource group, so `azd down` removes everything
-// it holds. Not described here, and not removed by `azd down`: the Neon project, the Entra app registrations, and the
-// GitHub environments and secrets.
+// it holds. Not removed by `azd down`: the custom role definition from modules/deploy-identity.bicep (role definitions
+// live at the subscription; free; `az role definition delete`). Not described here, and not removed either: the Neon
+// project, the Entra app registrations, the Turnstile widget, and the GitHub environments and secrets.
 targetScope = 'subscription'
 
 @minLength(1)

@@ -139,7 +139,8 @@ changed since it. It is not to be run again for the committed model (see the rul
 - **Data folder:** `DataFolder.Resolve` uses the `DataPath` setting, or else walks up from the current or base
   directory to the nearest `data/clients.json`. That is how tests and `dotnet run` find the data from a clone.
 - **Answer flow:** `POST /api/clients/{clientId}/answers` (`AnswerEndpoints.cs`; body `question`, optional `mode`),
-  in this order: 1 validate the body → 2 answers off (no chat key) or paused (`update-pending`, `database-paused`) → 3
+  in this order: 1 validate the body → 2 answers off (no chat key; the public detail names no setting) or paused (`update-pending`,
+  `database-paused`, `state-unwritable`) → 3
   client guard (`GetClient`) and the mode's knowledge base → 4 `QuotaGuard` (80% of F1's CPU or bytes: 503
   `daily-quota`) → 5 Turnstile (`X-Turnstile-Token`; missing or failed 403 `challenge`, no outbound call without a
   token; Cloudflare unreachable 503 `challenge-unavailable`) → 6 the visitor's hourly allowance (429) → 7 a free answer
@@ -151,20 +152,32 @@ changed since it. It is not to be run again for the committed model (see the rul
   recognised by that client's prefix, becomes "(ID removed)", counted) → SSE events `sources`, `delta`, `citation`,
   `usage`, then exactly one `done` (with `droppedCitations` and `removedIds`) or `error`. The finished answer's row and
   cost go into the state file **before `done` is sent**, and to Postgres at once only if Neon was touched in the last 4
-  minutes, else at the next flush (at most every 30 minutes, only if something is pending). A rejection after the
+  minutes, else at the next flush: checked every minute and at startup, it runs once the oldest unflushed item is 30
+  minutes old and the last flush (`lastFlush` in the state file) was 30 minutes ago (at most 48 wakes a day; F1 unloads
+  after 20 idle minutes, so a short visit is flushed by the next start). If the state file can't be written, the answer
+  still ends with `done` and answers pause (`state-unwritable`) until a write works. A rejection after the
   allowance, or a failure before the stream, gives the allowance back. If the response ends before the stream runs, the
   endpoint finishes the usage as cancelled. Everything that can be a problem response (400, 403, 429, 503) happens
   before the stream starts. No chat key: the API starts, answers return 503 and `/api/health` has `answers: false`.
 - **Health:** `GET /api/health` (memory only, never the database): `status`, `clients`, `searchMode`, `embeddingModel`,
   `searchModes`, `answers`, `pausedUntil`, `pauseReason` (`daily-cap`, `daily-quota`, `update-pending`,
-  `database-paused`) and `challenge` (Turnstile is on). Search and lookups also stop with 503 `daily-quota` while the
+  `database-paused`, `state-unwritable`; the web app shows a generic pause for an unknown one) and `challenge`
+  (Turnstile is on). Search and lookups also stop with 503 `daily-quota` while the
   `QuotaGuard` acts; health doesn't.
 - **Usage and limits:** `UsageLedger` holds today's spend (the $0.25 cap, plus $0.0005 reserved per running answer), the
-  quota totals (CPU ms and bytes sent, counted by `QuotaMeter`/`QuotaCounting`), the rejection counts and unflushed
-  rows, writes them to `state.json` (with `.prev`, SHA-256 checked) and flushes batches through `UsageStore` (day
-  totals are idempotent). Visitors are keyed by an in-memory HMAC of the address (`VisitorKey`); `Limits:*` sets the
-  per-visitor and quota numbers. Admin: `Admin:TenantId`/`ApiClientId`/`ObjectId` turn on `GET /api/admin/usage` (Entra
-  bearer token, role `PastFix.Admin`); unset, `/api/admin/*` is a 404.
+  quota totals (CPU ms and bytes sent, counted by `QuotaMeter`/`QuotaCounting`), the rejection counts (every day not
+  flushed yet, so a restart after midnight keeps yesterday's) and unflushed rows, writes them to `state.json` (with
+  `.prev`, SHA-256 checked; also `lastFlush`, `unflushedSince` and today's `neonWakes`) and flushes batches through
+  `UsageStore` (day totals are idempotent). Visitors are keyed by an in-memory HMAC of the address (`VisitorKey`);
+  `Limits:*` sets the per-visitor and quota numbers (all must be positive, or startup stops). Admin:
+  `Admin:TenantId`/`ApiClientId`/`ObjectId` turn on `GET /api/admin/usage` (Entra bearer token, role `PastFix.Admin`;
+  Neon wakes per UTC day, across restarts); `Admin:StreamTest=true` also maps `GET /api/admin/stream-test` (SSE
+  comments, no model call; task 16 only). Unset, `/api/admin/*` is a 404.
+- **Database errors:** `DatabaseActivity.IsUnreachable` decides what startup survives: no answer from the server, or
+  SQLSTATE class 08, class 53, 57P01-57P03 and XX000 (Neon's compute quota or disabled endpoint) mean "serve search
+  from the newest snapshot, answers `database-paused`" and are not counted as a touch or wake; a missing database,
+  auth, schema or privilege error stops startup. With `Database:Pooler`, the app's string gets `SSL Mode=VerifyFull` and
+  `Channel Binding=Require` (`Database.RequireVerifiedTls`); Npgsql doesn't accept `postgresql://` URIs.
 - **Ticket IDs** (e.g. `DC-1042`) are not in the searched text; they go through `GetTicket`, an exact lookup.
 
 ## Tests
