@@ -17,6 +17,12 @@ public sealed class AdminOptions
     /// <summary>The object ID of the one user who may use the admin API (the token's <c>oid</c>).</summary>
     public string? ObjectId { get; init; }
 
+    /// <summary>
+    /// Maps <c>GET /api/admin/stream-test</c> (plan task 16), the scripted long SSE stream for checking App Service's
+    /// limits. Off unless set; turn it off again after the test.
+    /// </summary>
+    public bool StreamTest { get; init; }
+
     public bool Configured => !string.IsNullOrWhiteSpace(TenantId);
 
     public string Authority => $"https://login.microsoftonline.com/{TenantId}/v2.0";

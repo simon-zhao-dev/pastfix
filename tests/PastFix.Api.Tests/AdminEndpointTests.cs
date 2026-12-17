@@ -28,9 +28,9 @@ public class AdminEndpointTests : IDisposable
 
     public void Dispose() => _tokens.Dispose();
 
-    private async Task<AdminFactory> StartAsync(UsageFlush? seed = null, ScriptedChatClient? chat = null)
+    private async Task<AdminFactory> StartAsync(UsageFlush? seed = null, ScriptedChatClient? chat = null, bool streamTest = false, FakeTimeProvider? time = null)
     {
-        var factory = new AdminFactory(_tokens, seed) { Time = new FakeTimeProvider(UsageLedgerTests.Noon()), ScriptedChat = chat };
+        var factory = new AdminFactory(_tokens, seed, streamTest) { Time = time ?? new FakeTimeProvider(UsageLedgerTests.Noon()), ScriptedChat = chat };
         await factory.InitializeAsync();
         return factory;
     }
@@ -321,13 +321,70 @@ public class AdminEndpointTests : IDisposable
     }
 
     /// <summary>The API with the admin settings, JwtBearer validating against the test key, and rows seeded before startup.</summary>
-    private sealed class AdminFactory(TestTokens tokens, UsageFlush? seed) : ApiFactory
+    [Fact]
+    public async Task Stream_test_is_not_mapped_unless_turned_on()
+    {
+        await using var factory = await StartAsync();
+        var http = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(http, "/api/admin/stream-test?seconds=10", _tokens.Admin()));
+    }
+
+    [Fact]
+    public async Task Stream_test_is_admin_only_and_checks_seconds()
+    {
+        await using var factory = await StartAsync(streamTest: true);
+        var http = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(http, "/api/admin/stream-test?seconds=10", null));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(http, "/api/admin/stream-test?seconds=10", _tokens.Issue(roles: [])));
+        Assert.Equal(HttpStatusCode.BadRequest, await StatusAsync(http, "/api/admin/stream-test?seconds=0", _tokens.Admin()));
+        Assert.Equal(HttpStatusCode.BadRequest, await StatusAsync(http, "/api/admin/stream-test?seconds=121", _tokens.Admin()));
+    }
+
+    [Fact]
+    public async Task Stream_test_sends_a_comment_every_5_seconds_then_every_minute_up_to_5_minutes()
+    {
+        var time = new FakeTimeProvider(UsageLedgerTests.Noon());
+        await using var factory = await StartAsync(streamTest: true, time: time);
+        var http = factory.CreateClient();
+
+        using var response = await http.SendAsync(Get("/api/admin/stream-test?seconds=10", _tokens.Admin()), HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var reader = Task.Run(async () =>
+        {
+            using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
+            while (await stream.ReadLineAsync() is { } line)
+            {
+                lines.Enqueue(line);
+            }
+        });
+
+        // Five seconds of fake time at a time, until the stream ends (6 minutes at most).
+        for (var i = 0; i < 72 && !reader.IsCompleted; i++)
+        {
+            await Task.Delay(20);
+            time.Advance(TimeSpan.FromSeconds(5));
+        }
+
+        await reader.WaitAsync(TimeSpan.FromSeconds(10));
+        var sent = lines.Where(l => l.Length > 0).ToList();
+        Assert.Equal(
+            [": start", ": 5s", ": 10s", ": 70s", ": 130s", ": 190s", ": 250s", "event: done", "data: {\"seconds\":250}"], sent);
+        // Nothing but heartbeats: no answer, no usage row.
+        Assert.Empty(await UsageRowsAsync(factory));
+    }
+
+    private sealed class AdminFactory(TestTokens tokens, UsageFlush? seed, bool streamTest = false) : ApiFactory
     {
         protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
         {
             ["Admin:TenantId"] = TestTokens.TenantId,
             ["Admin:ApiClientId"] = TestTokens.ApiClientId,
             ["Admin:ObjectId"] = TestTokens.AdminObjectId,
+            ["Admin:StreamTest"] = streamTest ? "true" : "false",
             ["Proxy:TrustForwardedHeaders"] = "true",
         };
 

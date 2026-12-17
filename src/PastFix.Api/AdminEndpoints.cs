@@ -45,6 +45,10 @@ public static class AdminEndpoints
     public const int DefaultDays = 30;
     public const int MaxDays = 90;
 
+    /// <summary>The stream test: one comment every 5 s for up to this many seconds, then one a minute until <see cref="StreamTestTotalSeconds"/>.</summary>
+    public const int StreamTestMaxSeconds = 120;
+    public const int StreamTestTotalSeconds = 300;
+
     public static IServiceCollection AddAdmin(this IServiceCollection services, IConfiguration config)
     {
         var admin = AdminOptions.From(config);
@@ -86,7 +90,8 @@ public static class AdminEndpoints
 
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        if (!app.ServiceProvider.GetRequiredService<AdminOptions>().Configured)
+        var options = app.ServiceProvider.GetRequiredService<AdminOptions>();
+        if (!options.Configured)
         {
             return app;
         }
@@ -142,7 +147,68 @@ public static class AdminEndpoints
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .ProducesProblem(StatusCodes.Status403Forbidden);
 
+        // Task 16: is App Service's 230 second limit on idle time or on the whole response? Comments only, no model
+        // call and no database: one every 5 s for `seconds` (default 120), then one a minute up to 5 minutes, then done.
+        // Only when Admin:StreamTest is set; not part of the API contract.
+        if (options.StreamTest)
+        {
+            admin.MapGet("/stream-test", StreamTestAsync).ExcludeFromDescription();
+        }
+
         return app;
+    }
+
+    private static async Task<IResult> StreamTestAsync(HttpContext http, int? seconds, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var fast = seconds ?? StreamTestMaxSeconds;
+        if (fast is < 1 or > StreamTestMaxSeconds)
+        {
+            return Results.Problem(
+                title: "Invalid seconds", detail: $"seconds must be from 1 to {StreamTestMaxSeconds}.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var ticks = new List<int>();
+        for (var t = 5; t <= fast; t += 5)
+        {
+            ticks.Add(t);
+        }
+
+        for (var t = (ticks.Count > 0 ? ticks[^1] : 0) + 60; t <= StreamTestTotalSeconds; t += 60)
+        {
+            ticks.Add(t);
+        }
+
+        http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>()?.DisableBuffering();
+        http.Response.ContentType = "text/event-stream";
+        var started = time.GetTimestamp();
+        try
+        {
+            await WriteAsync(http, ": start\n\n", cancellationToken);
+            foreach (var tick in ticks)
+            {
+                var wait = TimeSpan.FromSeconds(tick) - time.GetElapsedTime(started);
+                if (wait > TimeSpan.Zero)
+                {
+                    await Task.Delay(wait, time, cancellationToken);
+                }
+
+                await WriteAsync(http, $": {tick}s\n\n", cancellationToken);
+            }
+
+            await WriteAsync(http, $"event: done\ndata: {{\"seconds\":{(ticks.Count > 0 ? ticks[^1] : 0)}}}\n\n", cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away (or the front end cut the response): that is the result being measured.
+        }
+
+        return Results.Empty;
+    }
+
+    private static async Task WriteAsync(HttpContext http, string text, CancellationToken cancellationToken)
+    {
+        await http.Response.WriteAsync(text, cancellationToken);
+        await http.Response.Body.FlushAsync(cancellationToken);
     }
 }
 
