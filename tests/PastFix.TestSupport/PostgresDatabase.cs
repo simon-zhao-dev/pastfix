@@ -43,13 +43,6 @@ public static class PostgresDatabase
         Database.CreateDataSource((await CreateLoginsAsync()).Owner);
 
     /// <summary>
-    /// The owner's connection string of a new database, for code that opens its own connections, such as the API.
-    /// Without <paramref name="migrate"/>, the database has no tables at all.
-    /// </summary>
-    public static async Task<string> CreateConnectionStringAsync(bool migrate = true) =>
-        (await CreateLoginsAsync(migrate)).Owner;
-
-    /// <summary>
     /// A new database and both of its logins. With <paramref name="migrate"/>, the schema is applied and the app login
     /// is granted pastfix_app (without it, the role doesn't exist yet, so the app login can read nothing).
     /// </summary>

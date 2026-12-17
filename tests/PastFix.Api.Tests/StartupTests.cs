@@ -1,4 +1,7 @@
 using System.Net.Http.Json;
+using Dapper;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using PastFix.Core;
 using PastFix.Storage;
 using PastFix.TestSupport;
@@ -20,6 +23,34 @@ public class StartupTests
         Assert.Equal(
             new[] { "accounting-firm", "construction-company", "dental-clinic", "law-office", "vet-clinic" },
             clients!.Select(c => c.Id));
+    }
+
+    [Fact]
+    public async Task Api_serves_as_a_role_that_is_not_the_owner()
+    {
+        await using var factory = new ApiFactory();
+        await factory.InitializeAsync();
+        factory.CreateClient();
+
+        var dataSource = factory.Services.GetRequiredService<NpgsqlDataSource>();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        var (user, superuser) = await connection.QuerySingleAsync<(string User, bool Super)>(
+            "select current_user, rolsuper from pg_roles where rolname = current_user");
+
+        Assert.Equal("pastfix_api", user);
+        Assert.False(superuser);
+    }
+
+    [Fact]
+    public async Task Loading_at_startup_as_the_app_role_needs_the_owner_connection_string()
+    {
+        await using var factory = new NoOwnerFactory();
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("ConnectionStrings:PastFixOwner", Messages(ex));
+        Assert.Contains(KnowledgeBaseStartup.LoadDataFolderSetting, Messages(ex));
     }
 
     [Fact]
@@ -104,7 +135,14 @@ public class StartupTests
         protected override bool LoadDataFolderOnStartup => loadDataFolder;
 
         public override async Task InitializeAsync() =>
-            ConnectionStringValue = await PostgresDatabase.CreateConnectionStringAsync(migrate: false);
+            await CreateDatabaseAsync(migrate: false);
+    }
+
+    private sealed class NoOwnerFactory : ApiFactory
+    {
+        protected override bool LoadDataFolderOnStartup => true;
+
+        protected override string? OwnerConnectionStringForStartup => null;
     }
 
     private sealed class FixedDatabaseFactory : ApiFactory

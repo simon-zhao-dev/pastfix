@@ -10,7 +10,7 @@ using PastFix.Storage;
 //
 //   dotnet run --project src/PastFix.Cli -- embed --model <slug> [--DataPath <folder>] [--QuestionsPath <folder>]
 //                                                [--dry-run] [--all]
-//   dotnet run --project src/PastFix.Cli -- load [--DataPath <folder>] [--ConnectionString <cs>]
+//   dotnet run --project src/PastFix.Cli -- load [--DataPath <folder>] [--ConnectionString <cs>] [--app-login <name>]
 //   dotnet run --project src/PastFix.Cli -- eval-answers (--dry-run | --check | --preregistration <commit>)
 
 const string Usage = """
@@ -30,7 +30,11 @@ const string Usage = """
 
     load: replaces everything in the database with the data folder and every model's stored vectors.
       --DataPath <folder>       Data folder with clients.json. Default: the repo's data folder.
-      --ConnectionString <cs>   Default: ConnectionStrings:PastFix (the local docker-compose database).
+      --ConnectionString <cs>   The OWNER's connection string (migrations and loading need it; the owner bypasses
+                                row-level security, so the API never uses it). Default: ConnectionStrings:PastFixOwner
+                                (the local docker-compose owner).
+      --app-login <name>        After loading, make this existing login (the API's, e.g. pastfix_api) a member of
+                                pastfix_app. Only a grant: the login and its password are created outside.
 
     eval-answers: the answer evaluation of {1}, over the repo's data and question sets.
       --dry-run                 Show every answer's sources, prompt size and the estimated cost. Sends nothing, no key.
@@ -42,7 +46,7 @@ const string Usage = """
 Dictionary<string, (string[] WithValue, string[] Flags)> commands = new()
 {
     ["embed"] = (["--model", "--DataPath", "--QuestionsPath"], ["--dry-run", "--all"]),
-    ["load"] = (["--DataPath", "--ConnectionString"], []),
+    ["load"] = (["--DataPath", "--ConnectionString", "--app-login"], []),
     ["eval-answers"] = (["--preregistration"], ["--dry-run", "--check"])
 };
 
@@ -127,10 +131,10 @@ static async Task<int> Embed(
 static async Task<int> Load(Dictionary<string, string?> options, string dataRoot, IConfiguration config, CancellationToken cancellationToken)
 {
     var connectionString = options.TryGetValue("--ConnectionString", out var given) ? given
-        : config.GetConnectionString(Database.ConnectionStringName);
+        : config.GetConnectionString(Database.OwnerConnectionStringName);
     if (string.IsNullOrWhiteSpace(connectionString))
     {
-        Console.Error.WriteLine($"There is no connection string. Pass --ConnectionString or set ConnectionStrings:{Database.ConnectionStringName}.");
+        Console.Error.WriteLine($"There is no connection string. Pass --ConnectionString or set ConnectionStrings:{Database.OwnerConnectionStringName}.");
         return 1;
     }
 
@@ -140,8 +144,8 @@ static async Task<int> Load(Dictionary<string, string?> options, string dataRoot
     // Never print the password.
     var target = new NpgsqlConnectionStringBuilder(connectionString);
     await using var dataSource = Database.CreateDataSource(connectionString);
-    var applied = await SchemaMigrator.MigrateAsync(dataSource, cancellationToken);
-    await DataLoader.ReplaceAllAsync(dataSource, clients, cancellationToken);
+    options.TryGetValue("--app-login", out var appLogin);
+    var applied = (await DataLoader.MigrateAndLoadAsync(dataSource, clients, appLogin, cancellationToken)).Applied;
 
     Console.WriteLine($"Database '{target.Database}' on {target.Host}:{target.Port}"
         + (applied.Count == 0 ? ", schema up to date." : $", applied schema version {string.Join(", ", applied)}."));
@@ -152,7 +156,7 @@ static async Task<int> Load(Dictionary<string, string?> options, string dataRoot
             + (client.VectorSets.Count == 0 ? "no model" : string.Join(", ", client.VectorSets.Select(s => s.Header.Model))));
     }
 
-    Console.WriteLine($"Loaded {clients.Count} clients.");
+    Console.WriteLine($"Loaded {clients.Count} clients." + (appLogin is null ? "" : $" Granted pastfix_app to {appLogin}."));
     return 0;
 }
 

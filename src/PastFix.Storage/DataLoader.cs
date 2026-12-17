@@ -16,6 +16,9 @@ public sealed record StoredClient(ClientData Data, IReadOnlyList<EmbeddingCache>
 public sealed record DataLoad(Guid LoadId, string DataSha256);
 
 /// <summary>Writes the whole knowledge base to the database, replacing what was there.</summary>
+/// <summary>The migrations a load applied, and the load it wrote.</summary>
+public sealed record LoadResult(IReadOnlyList<int> Applied, DataLoad Load);
+
 public static partial class DataLoader
 {
     /// <summary>The role migration 003 creates: the grants and the row-level security policies are for it.</summary>
@@ -111,6 +114,24 @@ public static partial class DataLoader
 
         await transaction.CommitAsync(cancellationToken);
         return load;
+    }
+
+    /// <summary>
+    /// What the load command does, as the owner: apply the migrations, replace the data, then (when given) make
+    /// <paramref name="appLogin"/> a member of <see cref="AppRole"/>. The login is granted last, because the role
+    /// is created by a migration.
+    /// </summary>
+    public static async Task<LoadResult> MigrateAndLoadAsync(
+        NpgsqlDataSource ownerDataSource, IReadOnlyList<StoredClient> clients, string? appLogin, CancellationToken cancellationToken = default)
+    {
+        var applied = await SchemaMigrator.MigrateAsync(ownerDataSource, cancellationToken);
+        var load = await ReplaceAllAsync(ownerDataSource, clients, cancellationToken);
+        if (appLogin is not null)
+        {
+            await EnsureAppLoginAsync(ownerDataSource, appLogin, cancellationToken);
+        }
+
+        return new LoadResult(applied, load);
     }
 
     /// <summary>

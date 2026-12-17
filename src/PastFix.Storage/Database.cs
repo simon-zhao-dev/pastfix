@@ -12,6 +12,12 @@ public static class Database
     /// <summary>The setting that holds the connection string, under ConnectionStrings.</summary>
     public const string ConnectionStringName = "PastFix";
 
+    /// <summary>
+    /// The setting for the owner's connection string, under ConnectionStrings. Only migrations and loading use it (the
+    /// load command, and the API when Database:LoadDataFolderOnStartup is set); the API serves as ConnectionStrings:PastFix.
+    /// </summary>
+    public const string OwnerConnectionStringName = "PastFixOwner";
+
     /// <summary>The command that (re)loads the database from the data folder.</summary>
     public const string LoadCommand = "dotnet run --project src/PastFix.Cli -- load";
 

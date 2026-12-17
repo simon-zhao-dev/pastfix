@@ -27,9 +27,16 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>The model hybrid tests use: the default, picked by the rule in task 6b.</summary>
     public static readonly MeasuredModel HybridModel = EmbeddingModels.Qwen3Embedding8B;
 
+    /// <summary>The owner's connection string: for tests that read or change the database directly, outside the API.</summary>
     public string ConnectionString => ConnectionStringValue;
 
     protected string ConnectionStringValue { get; set; } = "";
+
+    /// <summary>The API's own connection string (login pastfix_api, under row-level security). Defaults to the owner's.</summary>
+    protected string? AppConnectionStringValue { get; set; }
+
+    /// <summary>What the API gets as ConnectionStrings:PastFixOwner: only needed when it loads the data folder itself.</summary>
+    protected virtual string? OwnerConnectionStringForStartup => LoadDataFolderOnStartup ? ConnectionStringValue : null;
 
     /// <summary>Whether the API loads data/ into the database itself at startup, as in Development.</summary>
     protected virtual bool LoadDataFolderOnStartup => false;
@@ -56,15 +63,28 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public virtual async Task InitializeAsync()
     {
-        ConnectionStringValue = await PostgresDatabase.CreateConnectionStringAsync();
+        await CreateDatabaseAsync();
         await using var dataSource = Database.CreateDataSource(ConnectionStringValue);
         await DataLoader.ReplaceAllAsync(dataSource, DataLoader.ReadDataFolder(DataFolder.Resolve(null)));
+    }
+
+    /// <summary>A new database: the owner string for the test, and the app login's for the API.</summary>
+    protected async Task CreateDatabaseAsync(bool migrate = true)
+    {
+        var logins = await PostgresDatabase.CreateLoginsAsync(migrate);
+        ConnectionStringValue = logins.Owner;
+        AppConnectionStringValue = logins.App;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseSetting($"ConnectionStrings:{Database.ConnectionStringName}", ConnectionString);
+        builder.UseSetting($"ConnectionStrings:{Database.ConnectionStringName}", AppConnectionStringValue ?? ConnectionStringValue);
+        if (OwnerConnectionStringForStartup is { } owner)
+        {
+            builder.UseSetting($"ConnectionStrings:{Database.OwnerConnectionStringName}", owner);
+        }
+
         builder.UseSetting(KnowledgeBaseStartup.LoadDataFolderSetting, LoadDataFolderOnStartup ? "true" : "false");
         builder.UseSetting("DataPath", DataFolder.Resolve(null));
         foreach (var (key, value) in Settings)

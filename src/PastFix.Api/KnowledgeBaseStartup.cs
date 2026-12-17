@@ -88,10 +88,27 @@ public static class KnowledgeBaseStartup
         {
             if (config.GetValue<bool>(LoadDataFolderSetting))
             {
+                var owner = config.GetConnectionString(Database.OwnerConnectionStringName);
+                if (string.IsNullOrWhiteSpace(owner))
+                {
+                    throw new InvalidOperationException(
+                        $"{LoadDataFolderSetting} is set, but ConnectionStrings:{Database.OwnerConnectionStringName} is not. Migrations and "
+                        + $"loading run as the database owner, never as the app login. Set it, or unset {LoadDataFolderSetting} and run "
+                        + $"`{Database.LoadCommand}`.");
+                }
+
                 var dataRoot = DataFolder.Resolve(config["DataPath"]);
                 var clients = DataLoader.ReadDataFolder(dataRoot);
-                await SchemaMigrator.MigrateAsync(dataSource, cancellationToken);
-                await DataLoader.ReplaceAllAsync(dataSource, clients, cancellationToken);
+
+                // The app login is the user of ConnectionStrings:PastFix, unless that is the owner itself.
+                var appLogin = target.Username;
+                await using (var ownerSource = Database.CreateDataSource(owner))
+                {
+                    var ownerUser = new NpgsqlConnectionStringBuilder(owner).Username;
+                    await DataLoader.MigrateAndLoadAsync(
+                        ownerSource, clients, string.Equals(appLogin, ownerUser, StringComparison.Ordinal) ? null : appLogin, cancellationToken);
+                }
+
                 app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
             }
 
@@ -116,11 +133,12 @@ public static class KnowledgeBaseStartup
                 hybrid is null ? "" : $" with {hybrid.Model.Name}",
                 answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
         }
-        // The sweep's function or a table is missing: the schema was never applied.
+        // The sweep's function or a table is missing: the schema was never applied, or is older than this build.
         catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedFunction)
         {
             throw new InvalidOperationException(
-                $"The {where} has no PastFix tables. Load it with `{Database.LoadCommand}`, or set {LoadDataFolderSetting} to true.", ex);
+                $"The {where} has no PastFix tables, or its schema is older than this build. Bring it up to date with "
+                + $"`{Database.LoadCommand}` (as the owner), or set {LoadDataFolderSetting} to true.", ex);
         }
         catch (NpgsqlException ex) when (ex is not PostgresException)
         {

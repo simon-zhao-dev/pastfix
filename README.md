@@ -224,6 +224,16 @@ startup, so this works on a fresh clone and the database always matches the file
 loaded at startup; `dotnet run --project src/PastFix.Cli -- load` fills the database instead. If the database isn't
 running, the API stops at startup and says so.
 
+Locally the API does not connect as the database owner. docker-compose creates two logins: the owner `pastfix`
+(migrations and loading only; it bypasses row-level security) and `pastfix_api` (what the API serves as, under
+row-level security). `docker/initdb/01-app-login.sql` creates `pastfix_api`, and it runs only when the database volume
+is empty, so on a database made before this change run `docker compose down -v && docker compose up -d` (this deletes
+the local data; it is reloaded at the next start). `Properties/launchSettings.json` sets `ConnectionStrings__PastFix`
+(`pastfix_api`) and `ConnectionStrings__PastFixOwner` (`pastfix`). The owner string is used only for loading: with
+`Database:LoadDataFolderOnStartup` and no `ConnectionStrings:PastFixOwner`, the API refuses to start. The load, at startup or
+with the command, also grants the group role `pastfix_app` to `pastfix_api`; to name another login, use
+`dotnet run --project src/PastFix.Cli -- load --app-login <name>` (the command reads `ConnectionStrings:PastFixOwner`, or `--ConnectionString`).
+
 The Angular app is in `web/` (Node 24 and npm). With the API running:
 
 ```bash

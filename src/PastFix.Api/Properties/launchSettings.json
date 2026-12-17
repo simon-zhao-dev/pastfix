@@ -7,7 +7,8 @@
       "applicationUrl": "http://localhost:5180",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "ConnectionStrings__PastFix": "Host=localhost;Database=pastfix;Username=pastfix;Password=pastfix-local-only",
+        "ConnectionStrings__PastFix": "Host=localhost;Database=pastfix;Username=pastfix_api;Password=pastfix-api-local-only",
+        "ConnectionStrings__PastFixOwner": "Host=localhost;Database=pastfix;Username=pastfix;Password=pastfix-local-only",
         "Database__LoadDataFolderOnStartup": "true"
       }
     }

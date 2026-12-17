@@ -44,7 +44,8 @@ app, milestone 3 public demo on Azure.
 - `web/`: Angular 22 app (standalone components, signals, Vitest): `src/app/api` (generated types and the
   answer-stream client), `pages`, `components`, `state`; `e2e/answer.spec.ts` is the one Playwright test;
   `openapi/pastfix-api.json` is the API contract; `proxy.conf.json` sends `/api` to `:5180`.
-- `docker-compose.yml`: local Postgres + pgvector (milestone 1).
+- `docker-compose.yml`: local Postgres + pgvector (milestone 1). The owner is `pastfix`; `docker/initdb/01-app-login.sql`
+  creates the API's login `pastfix_api` (runs on an empty volume only: `docker compose down -v && up -d` after pulling it).
 
 ## Commands
 
@@ -57,7 +58,7 @@ dotnet test tests/PastFix.Api.Tests                  # one project
 dotnet run --project src/PastFix.Api                 # http://localhost:5180; needs docker compose up -d
 docker compose up -d                                  # local Postgres + pgvector
 dotnet run --project src/PastFix.Cli -- embed --model <slug> --dry-run   # what would be embedded; no key
-dotnet run --project src/PastFix.Cli -- load      # migrate, then replace the database with data/ (all models)
+dotnet run --project src/PastFix.Cli -- load      # as the owner: migrate, replace the database with data/ (all models); --app-login <name> grants pastfix_app
 dotnet run --project src/PastFix.Cli -- eval-answers --dry-run   # sources, prompt size, estimated cost; no key
 dotnet run --project src/PastFix.Cli -- eval-answers --check     # one real call with the pinned routing; needs the key
 UPDATE_OPENAPI=1 dotnet test --filter OpenApiContractTests       # rewrite web/openapi/pastfix-api.json; review the diff
@@ -85,7 +86,8 @@ changed since it. It is not to be run again for the committed model (see the rul
   first request, in the mode set by `Search:Mode` (`SearchOptions`); any setting, database or data problem stops
   startup. Hybrid mode reads only `OpenRouter:EmbeddingModel`'s vectors and needs `OpenRouter:ApiKey`; the real
   `IQueryEmbedder` is registered in `AddKnowledgeBase` and replaced in tests. With
-  `Database:LoadDataFolderOnStartup` it first migrates and loads `data/`, as `load` does. The Development settings
+  `Database:LoadDataFolderOnStartup` it first migrates and loads `data/`, as `load` does, through
+  `ConnectionStrings:PastFixOwner` (missing is a startup error) and then grants `pastfix_app` to the login of `ConnectionStrings:PastFix`. The Development settings
   (that flag and the local connection string) are in `Properties/launchSettings.json`, because
   `appsettings.Development.json` is gitignored.
 - **Request flow:** the `KnowledgeBase` singleton →
@@ -170,6 +172,9 @@ changed since it. It is not to be run again for the committed model (see the rul
   Product changes to frozen code are allowed after milestone 2, but anything that changes retrieval, the prompt or the
   filter output breaks `AnswerResultsTests` by design. Such a change needs either a frozen copy of the M2 code path
   for the published run, or a new pre-registration and run.
+- **The API never connects as the owner.** `ConnectionStrings:PastFix` is `pastfix_api` (member of `pastfix_app`, under
+  row-level security); the owner string `ConnectionStrings:PastFixOwner` is for migrations and loading only (`load`,
+  and `Database:LoadDataFolderOnStartup`). `ApiFactory` and the E2E host load as the owner and serve as `pastfix_api`.
 - **Usage rows hold counts only:** `answer_usage` stores tokens, cost, timings and status, never the question or the
   answer text, and has no foreign key to `clients`.
 - **Merge rule:** a milestone branch that carries a pre-registration commit is merged with a **merge commit only**
