@@ -43,7 +43,7 @@ flowchart LR
   user -->|HTTPS + CORS: /api/*| app[App Service web app<br/>F1 Free, Linux, .NET 10<br/>1 shared instance]
   admin([You]) -->|MSAL sign-in| entra[(Microsoft Entra ID<br/>single tenant)]
   admin -->|Bearer token: /api/admin/*| app
-  app -->|pooled endpoint, TLS<br/>role pastfix_api in pastfix_app, RLS| neon[(Neon Free<br/>Postgres 17 + pgvector<br/>aws-us-east-1)]
+  app -->|pooled endpoint, TLS<br/>role pastfix_api in pastfix_app, RLS| neon[(Neon Free<br/>Postgres + pgvector<br/>aws-us-east-1)]
   app -->|state file + snapshot| home[(/home on the app<br/>Azure Storage share, part of the 1 GB)]
   app -->|chat only: keyword demo| or[(OpenRouter<br/>demo key, $5 limit)]
   gh[GitHub Actions: deploy<br/>OIDC, environment production] -->|zip deploy, SWA deploy| app & swa
@@ -57,7 +57,7 @@ flowchart LR
 | --- | --- | --- |
 | Static Web Apps (Angular app) | Free | The site isn't served |
 | App Service (the API) | F1 Free, Linux, .NET 10, deployed as code | The app is stopped and returns 403 until the quota resets at midnight UTC |
-| Neon (the database) | Free (Postgres 17 + pgvector) | Compute is suspended until the next month. Storage limit: writes fail |
+| Neon (the database) | Free (Postgres + pgvector) | Compute is suspended until the next month. Storage limit: writes fail |
 | OpenRouter | A demo-only key with a $5 credit limit, plus the app's $0.25 daily cap | Calls are refused |
 
 `infra/scripts/check-free-tiers.sh` lists every resource in the resource group with its SKU and fails if one isn't on a
@@ -491,10 +491,14 @@ The pieces: a Neon project, two Entra app registrations (for the admin page), th
 by CI: **CI never provisions**. Every Azure resource must pass `infra/scripts/check-free-tiers.sh`. Do the steps in
 this order: the web build needs the Turnstile site key, which needs the static web app's host name.
 
-1. **Neon.** Create a Free project in `aws-us-east-1` (Neon's Azure regions are closed to new projects), Postgres 17,
-   database `pastfix`, compute pinned to 0.25 CU (fixed, or autoscaling with min and max 0.25). Create the login role
-   `pastfix_api` with a password (the load grants it `pastfix_app`). You need two connection strings, both in
-   Npgsql's `key=value` form with verified TLS and channel binding:
+1. **Neon.** Create a Free project in `aws-us-east-1` (Neon's Azure regions are closed to new projects), Postgres 17
+   or later (the tests run on 17; the demo runs on 18), database `pastfix`, compute pinned to 0.25 CU (min and max
+   0.25: Neon's default maximum of 2 CU spends the free compute hours up to 8 times as fast). Create the login role
+   `pastfix_api` with plain SQL as the owner, `CREATE ROLE pastfix_api LOGIN PASSWORD '<password>';` (the load grants
+   it `pastfix_app`). Not with the console or `neon roles create`: those add it to `neon_superuser`, and the API
+   refuses to start as a privileged login. You need two connection strings, both in Npgsql's `key=value` form with
+   verified TLS and channel binding (Neon's host names may carry a `c-<n>.` part before the region; copy them
+   exactly):
 
    ```text
    owner, DIRECT host (for the load; session locks don't work through PgBouncer):
@@ -513,7 +517,12 @@ this order: the web build needs the Turnstile site key, which needs the static w
    tenant and both client IDs, or none) and the GitHub variables. It needs `az login`, creates no secret and changes
    nothing in Azure.
 3. **Azure resources.** `azd env new <name>`, set `AZURE_LOCATION`, `ALERT_EMAIL` and the four admin values from
-   step 2, then `azd provision` (not `azd up` yet). Bicep creates the F1 plan and web app (HTTPS only, FTPS off, FTP
+   step 2, then `azd provision` (not `azd up` yet). Check the region first: a subscription can have no F1 quota in
+   most regions (a Free Trial subscription had it only in West US 3), and a failed provision then leaves a resource
+   group behind in the wrong region, which has to be deleted before trying another. `az deployment group validate`
+   on a one-plan F1 template shows where F1 is allowed without creating anything. A Free Trial subscription is
+   disabled after 30 days or its credit, taking the demo down: upgrade it to pay-as-you-go (F1 and Static Web Apps
+   Free stay free). Bicep creates the F1 plan and web app (HTTPS only, FTPS off, FTP
    and SCM basic-auth publishing off, TLS 1.2, health check `/api/health`, 25 MB of file logs for 3 days), the Free
    Static Web App, a $1 budget alert, and a user-assigned deploy identity with federated credentials for the GitHub
    environments `production` and `database` (Website Contributor on the web app, a custom role on the static web app
@@ -526,28 +535,32 @@ this order: the web build needs the Turnstile site key, which needs the static w
    `TURNSTILE_SITE_KEY` for the deploy job). The **secret key** is an app setting in the next step. Bicep turns
    Turnstile on for the API (`Turnstile__Enabled=true`), so the web build refuses to run without the site key: a
    page without the widget would get a 403 on every question.
-5. **App settings** (by hand, never in Bicep or CI):
+5. **App settings** (by hand, never in Bicep or CI). Set the secrets from the clipboard so they never appear in a
+   command, the shell history or a chat: copy one, then run (zsh and bash both expand `$(pbpaste)`; never type a
+   secret inside double quotes, where a `$` in it, as in a Turnstile secret `0x4…` after a stray `$`, is expanded):
 
    ```bash
-   az webapp config appsettings set -g <resource group> -n <web app> --settings \
-     "OpenRouter__ApiKey=<a demo-only key with a 5 dollar credit limit>" \
-     "ConnectionStrings__PastFix=Host=ep-<name>-pooler.us-east-1.aws.neon.tech;Database=pastfix;Username=pastfix_api;Password=<password>;SSL Mode=VerifyFull;Channel Binding=Require" \
-     "Turnstile__SecretKey=<Turnstile secret key>"
+   az webapp config appsettings set -g <resource group> -n <web app> --settings "OpenRouter__ApiKey=$(pbpaste)" --query "length(@)" -o tsv
+   az webapp config appsettings set -g <resource group> -n <web app> --settings "Turnstile__SecretKey=$(pbpaste)" --query "length(@)" -o tsv
+   az webapp config appsettings set -g <resource group> -n <web app> --settings "ConnectionStrings__PastFix=$(pbpaste)" --query "length(@)" -o tsv
    ```
 
-   Bicep sets the rest (`Search__Mode=keyword`, `Database__Pooler=true`, `State__Path=/home/pastfix`, the limits,
-   CORS, the `Admin__*` and `Turnstile__*` settings).
-6. **Deploy.** `azd deploy` publishes the API and the web app; `write-web-config.sh` (the web build's hook) writes
-   the app's `config.json` (the API origin, the admin settings, the Turnstile site key) and the Static Web Apps headers
-   (a CSP naming the API host).
-7. **Load the data.** Locally: `dotnet run --project src/PastFix.Cli -- load --ConnectionString "<owner, direct>" --app-login pastfix_api`,
-   then set `PASTFIX_LOAD_ID` and `PASTFIX_SCHEMA_VERSION` from its last line. Or, in GitHub, the manual **Load**
-   workflow does both.
+   The OpenRouter key should carry a credit limit (for example 5 dollars); the connection string is the pooled
+   `pastfix_api` one from step 1. `--query "length(@)"` prints only the number of settings: without it `az` prints
+   them all. Bicep sets the rest (`Search__Mode=keyword`, `Database__Pooler=true`, `State__Path=/home/pastfix`, the
+   limits, CORS, the `Admin__*` and `Turnstile__*` settings).
+6. **Load the data, before the first deploy.** Locally, with the owner's direct string in an environment variable
+   (not on the command line): `ConnectionStrings__PastFixOwner='<owner, direct>' dotnet run --project src/PastFix.Cli
+   -- load --app-login pastfix_api`, then set `PASTFIX_LOAD_ID` and `PASTFIX_SCHEMA_VERSION` from its last line
+   (`PASTFIX_LOAD_RESULT load_id=… schema_version=…`) with `az webapp config appsettings set`. Or set up GitHub
+   (step 8) first and run the manual **Load** workflow, which does both. The load needs only Neon, not the app.
 
-   **Until steps 5 and 7 are done, the API restarts in a loop**, and that is expected: without
-   `ConnectionStrings__PastFix` startup stops at once, and with it but before the load there are no tables (and no
-   snapshot), so it stops again. App Service keeps restarting it, and it heals by itself once the connection string
-   is set and the load has run (the load's settings change restarts it one last time).
+   **Load before you deploy.** An API deployed before the load has no tables (and no snapshot), so startup stops and
+   App Service restarts it again and again. On F1 that loop spends the CPU quota: on the first deploy here it ran
+   51 times, put the app in `QuotaExceeded` (403 "Site Disabled") and stretched `azd deploy` to 6 minutes.
+7. **Deploy.** `azd deploy` publishes the API and the web app; `write-web-config.sh` (the web build's hook) writes
+   the app's `config.json` (the API origin, the admin settings, the Turnstile site key) and the Static Web Apps headers
+   (a CSP naming the API host). Then `infra/scripts/smoke-azure.sh <api origin> <web origin>`.
 8. **GitHub (optional).** Create the environments `production` (deployment branch `main`) and `database` (required
    reviewer, deployment branch `main`, secret `NEON_OWNER_CONNECTION_STRING`: the direct owner string, as in step 1).
    Set the repository variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
