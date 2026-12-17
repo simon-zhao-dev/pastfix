@@ -10,9 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: database
-    # Shared with the deploy job in ci.yml: both write the web app's settings, so they run one at a time.
     concurrency:
-      group: azure-app-settings
+      group: load-database
       cancel-in-progress: false
     permissions:
       id-token: write
@@ -63,8 +62,24 @@ jobs:
             echo "::error::No web app in $RESOURCE_GROUP"
             exit 1
           fi
-          az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$web_app" \
-            --settings "PASTFIX_LOAD_ID=$LOAD_ID" "PASTFIX_SCHEMA_VERSION=$SCHEMA_VERSION" --query "length(@)" -o tsv
+          # The deploy job writes settings too, and a write can race with it: check ours, and set again if not.
+          ok=""
+          for attempt in 1 2 3; do
+            az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$web_app" \
+              --settings "PASTFIX_LOAD_ID=$LOAD_ID" "PASTFIX_SCHEMA_VERSION=$SCHEMA_VERSION" --query "length(@)" -o tsv
+            actual="$(az webapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$web_app" \
+              --query "join(',', [?name=='PASTFIX_LOAD_ID' || name=='PASTFIX_SCHEMA_VERSION'].value)" -o tsv)"
+            if [[ "$actual" == "$LOAD_ID,$SCHEMA_VERSION" || "$actual" == "$SCHEMA_VERSION,$LOAD_ID" ]]; then
+              ok=yes
+              break
+            fi
+            echo "Attempt $attempt: the load settings are not the new values yet."
+            sleep 5
+          done
+          if [[ -z "$ok" ]]; then
+            echo "::error::PASTFIX_LOAD_ID and PASTFIX_SCHEMA_VERSION could not be set after 3 attempts"
+            exit 1
+          fi
           {
             echo "### Load finished"
             echo "load_id: \`$LOAD_ID\`, schema version: \`$SCHEMA_VERSION\`. The app restarts with the new data."

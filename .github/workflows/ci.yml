@@ -154,9 +154,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
-    # Shared with load.yml: both write the web app's settings, so they run one at a time.
     concurrency:
-      group: azure-app-settings
+      group: deploy-production
       cancel-in-progress: false
     permissions:
       id-token: write
@@ -237,8 +236,20 @@ jobs:
         env:
           WEB_APP: ${{ steps.apps.outputs.web_app }}
         run: |
-          az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
-            --settings "PASTFIX_DEPLOYED_SHA=$GITHUB_SHA" --query "length(@)" -o tsv
+          # The load workflow writes settings too, and a write can race with it: check ours, and set again if not.
+          for attempt in 1 2 3; do
+            az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
+              --settings "PASTFIX_DEPLOYED_SHA=$GITHUB_SHA" --query "length(@)" -o tsv
+            actual="$(az webapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$WEB_APP" \
+              --query "[?name=='PASTFIX_DEPLOYED_SHA'].value | [0]" -o tsv)"
+            if [[ "$actual" == "$GITHUB_SHA" ]]; then
+              exit 0
+            fi
+            echo "Attempt $attempt: PASTFIX_DEPLOYED_SHA is not the new commit yet."
+            sleep 5
+          done
+          echo "::error::PASTFIX_DEPLOYED_SHA could not be set after 3 attempts"
+          exit 1
 
       - uses: actions/setup-node@v4
         with:

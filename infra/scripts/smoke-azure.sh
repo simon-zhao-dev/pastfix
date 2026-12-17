@@ -47,11 +47,11 @@ skip() { printf 'SKIP  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; failures=$((failures + 1)); }
 
 # call <out prefix> <curl args...>: status code on stdout; body in <prefix>.body, headers in <prefix>.headers.
-# A transport failure is status 000. A cold start can take a while, so the time limit is generous.
+# A transport failure is status 000 (curl's own -w output). A cold start can take a while, so the time limit is generous.
 call() {
   local prefix="$1"
   shift
-  curl -sS --max-time 90 -o "$prefix.body" -D "$prefix.headers" -w '%{http_code}' "$@" 2> "$prefix.err" || printf '000'
+  curl -sS --max-time 90 -o "$prefix.body" -D "$prefix.headers" -w '%{http_code}' "$@" 2> "$prefix.err" || true
 }
 
 # header <file> <name>: the value, lower-case name match, CR removed; empty when absent.
@@ -62,7 +62,13 @@ header() {
 }
 
 # --- health -------------------------------------------------------------------------------------------------------
-status="$(call "$work/health" "$api/api/health")"
+# The first call may meet a cold start right after a deploy: retry for up to 90 s. The other checks run once.
+health_deadline=$((SECONDS + ${SMOKE_HEALTH_RETRY_SECONDS:-90}))
+while :; do
+  status="$(call "$work/health" "$api/api/health")"
+  [[ "$status" == "200" || "$SECONDS" -ge "$health_deadline" ]] && break
+  sleep "${SMOKE_HEALTH_RETRY_INTERVAL:-5}"
+done
 challenge="false"
 if [[ "$status" == "200" ]] && jq -e '.status == "ok" and (.answers | type == "boolean")' "$work/health.body" > /dev/null 2>&1; then
   pass "health: 200, status ok, answers=$(jq -r '.answers' "$work/health.body"), pausedUntil=$(jq -r '.pausedUntil' "$work/health.body"), searchMode=$(jq -r '.searchMode' "$work/health.body")"

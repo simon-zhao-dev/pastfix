@@ -5,6 +5,7 @@
 #                        access token version 2, "assignment required" on its enterprise application, and the SPA
 #                        pre-authorized for the scope (so signing in asks for no consent)
 #   "PastFix Admin SPA"  SPA redirect URIs <web origin>/admin and http://localhost:4200/admin, permission to the scope
+# The display names are per tenant, not per environment: one tenant holds one set of the two registrations.
 # It is safe to run again: it finds the apps by name and sets them to the state above. It creates no secret (a SPA and
 # a bearer-token API need none). It uses `az ad` and `az rest` (Microsoft Graph) only, and changes nothing in Azure.
 # The registrations live outside the resource group and survive `azd down`.
@@ -65,7 +66,13 @@ command -v uuidgen > /dev/null || fail "uuidgen is required"
 
 host_pattern='^[A-Za-z0-9.-]+$'
 if [[ -z "$swa_host" ]] && command -v azd > /dev/null; then
-  swa_host="$(azd env get-value SWA_HOSTNAME --environment "$env_name" 2> /dev/null || true)"
+  from_azd="$(azd env get-value SWA_HOSTNAME --environment "$env_name" 2> /dev/null || true)"
+  from_azd="${from_azd#https://}"
+  from_azd="${from_azd%/}"
+  # An error message or other text from azd is not a host: treat it as unknown.
+  if [[ "$from_azd" =~ $host_pattern ]]; then
+    swa_host="$from_azd"
+  fi
 fi
 swa_host="${swa_host#https://}"
 swa_host="${swa_host%/}"
@@ -148,10 +155,13 @@ api_body="$(jq -n --arg app "$api_app" --arg spa "$spa_app" --arg scope "$scope_
 }')"
 patch "/applications/$api_obj" "$api_body"
 
-redirects='["http://localhost:4200/admin"]'
+# Never shrink the list: what is registered already (e.g. the web URI from an earlier run) is kept.
+current="$(az rest --method GET --url "$graph/applications/$spa_obj?\$select=spa" --output json | jq -c '[.spa.redirectUris[]?]')"
+wanted='["http://localhost:4200/admin"]'
 if [[ -n "$swa_host" ]]; then
-  redirects="$(jq -n --arg h "https://$swa_host/admin" '[$h, "http://localhost:4200/admin"]')"
+  wanted="$(jq -n --arg h "https://$swa_host/admin" '[$h, "http://localhost:4200/admin"]')"
 fi
+redirects="$(jq -c -n --argjson a "$current" --argjson b "$wanted" '$a + $b | unique')"
 spa_body="$(jq -n --arg api "$api_app" --arg scope "$scope_id" --argjson redirects "$redirects" '{
   spa: { redirectUris: $redirects },
   requiredResourceAccess: [{ resourceAppId: $api, resourceAccess: [{ id: $scope, type: "Scope" }] }]
@@ -175,7 +185,7 @@ else
   echo "Your account already has PastFix.Admin." >&2
 fi
 
-if [[ -z "$swa_host" ]]; then
+if ! jq -e 'any(.[]; startswith("https://"))' <<< "$redirects" > /dev/null; then
   echo "Note: the web host is not known yet, so only the localhost redirect URI is registered." >&2
   echo "      After 'azd provision', run this again (it finds SWA_HOSTNAME) to add the web one." >&2
 fi
