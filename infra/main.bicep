@@ -9,7 +9,7 @@ targetScope = 'subscription'
 @description('The azd environment name, e.g. pastfix-prod. Every resource name is <prefix>-<this>.')
 param environmentName string
 
-@description('The web app, plan and identity region (East US, next to Neon aws-us-east-1).')
+@description('The web app, plan and identity region: East US is nearest Neon aws-us-east-1, but a subscription may have no F1 quota there (a Free Trial had it only in West US 3), so pick one where F1 validates.')
 param location string
 
 @allowed([

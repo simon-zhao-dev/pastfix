@@ -106,15 +106,24 @@ var bicepOwnedSettings = {
   Turnstile__Enabled: 'true'
   Turnstile__Hostname: staticWebAppHostname
   WEBSITE_RUN_FROM_PACKAGE: '1'
+  WEBSITE_HTTPLOGGING_RETENTION_DAYS: '3' // what the logs config sets; kept so the two agree
 }
 
 // `sites/config 'appsettings'` replaces the whole set. The settings set by hand (OpenRouter__ApiKey,
 // ConnectionStrings__PastFix, Turnstile__SecretKey) and by the workflows (PASTFIX_LOAD_ID, PASTFIX_SCHEMA_VERSION,
 // PASTFIX_DEPLOYED_SHA) are never written here, so the current settings are read and kept: union(current, owned).
-resource appSettings 'Microsoft.Web/sites/config@2024-04-01' = {
-  parent: webApp
-  name: 'appsettings'
-  properties: union(webAppExists ? list('${webApp.id}/config/appsettings', '2024-04-01').properties : {}, bicepOwnedSettings)
+// Written after the logs config: turning on HTTP logs rewrites the app settings (it adds
+// WEBSITE_HTTPLOGGING_RETENTION_DAYS), and run in parallel it replaced this set on the first provision.
+// A key removed from bicepOwnedSettings stays on the app (union keeps it from the current set): remove it by hand.
+module appSettings 'appsettings.bicep' = {
+  name: '${webAppName}-appsettings'
+  params: {
+    webAppName: webApp.name
+    settings: union(webAppExists ? list('${webApp.id}/config/appsettings', '2024-04-01').properties : {}, bicepOwnedSettings)
+  }
+  dependsOn: [
+    logs
+  ]
 }
 
 output webAppName string = webApp.name

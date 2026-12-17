@@ -25,7 +25,7 @@ while IFS=$'\t' read -r name type id; do
   [[ -n "$name" ]] || continue
   case "$(lower <<< "$type")" in
     microsoft.web/serverfarms)
-      read -r sku tier < <(az appservice plan show --ids "$id" --query "[sku.name, sku.tier]" -o tsv | tr '\t' ' ')
+      read -r sku tier < <(az appservice plan show --ids "$id" --query "join(' ', [sku.name, sku.tier])" -o tsv)
       if [[ "$sku" == "F1" && "$tier" == "Free" ]]; then
         verdict=FREE
         free_plans="$free_plans $(lower <<< "$id")"
@@ -34,7 +34,7 @@ while IFS=$'\t' read -r name type id; do
       fi
       ;;
     microsoft.web/staticsites)
-      read -r sku tier < <(az staticwebapp show --ids "$id" --query "[sku.name, sku.tier]" -o tsv | tr '\t' ' ')
+      read -r sku tier < <(az staticwebapp show --name "$name" --resource-group "$rg" --query "join(' ', [sku.name, sku.tier])" -o tsv)
       if [[ "$sku" == "Free" ]]; then verdict=FREE; else verdict="NOT FREE"; fi
       ;;
     *) continue ;;
