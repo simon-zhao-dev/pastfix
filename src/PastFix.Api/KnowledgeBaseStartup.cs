@@ -12,7 +12,7 @@ namespace PastFix.Api;
 /// the usage ledger, before the first request. Any setting, database or data problem stops startup with a message that
 /// says what to do, instead of failing requests later.
 /// </summary>
-public static class KnowledgeBaseStartup
+public static partial class KnowledgeBaseStartup
 {
     /// <summary>When true (Development), the data folder is loaded into the database first, as the load command does.</summary>
     public const string LoadDataFolderSetting = "Database:LoadDataFolderOnStartup";
@@ -115,6 +115,8 @@ public static class KnowledgeBaseStartup
             app.Lifetime.ApplicationStopped.Register(() => DeleteQuietly(directory.Path));
         }
 
+        var startedAt = time.GetTimestamp();
+        var wakesAtStart = database.Wakes;
         var loadedNow = await LoadDataFolderIfSetAsync(app, target, where, cancellationToken);
 
         // 1. The state file.
@@ -124,6 +126,8 @@ public static class KnowledgeBaseStartup
             app.Logger.LogWarning("Neither {State} nor its .prev copy passes its checks; today's spend is seeded from the database.",
                 directory.StateFilePath);
         }
+
+        var stateDone = time.GetTimestamp();
 
         // 2. The knowledge base: the snapshot when it matches the setting (never right after a load), else the database.
         IReadOnlyList<ClientData>? rows = null;
@@ -160,6 +164,8 @@ public static class KnowledgeBaseStartup
                 database.Pause();
             }
         }
+
+        var knowledgeDone = time.GetTimestamp();
 
         // 3. Degraded mode, and 4. the spend: from the state file, or from the database when there is none.
         if (degraded)
@@ -209,6 +215,8 @@ public static class KnowledgeBaseStartup
             await WeeklyTouchAsync(app, database);
         }
 
+        var spendDone = time.GetTimestamp();
+
         // So the next start finds today's spend (and the touch) without the database.
         await ledger.SaveAsync();
 
@@ -230,12 +238,25 @@ public static class KnowledgeBaseStartup
         var keyword = KnowledgeBase.Build(rows);
         holder.Modes = new SearchModes(mode, keyword, hybrid is null ? null : KnowledgeBase.Build(rows, hybrid));
         holder.Status = new SearchStatus(mode, hybrid?.Model.Name);
+        LogPhases(
+            app.Logger, Milliseconds(time, startedAt, stateDone), Milliseconds(time, stateDone, knowledgeDone),
+            Milliseconds(time, knowledgeDone, spendDone), Milliseconds(time, startedAt, time.GetTimestamp()), source,
+            database.Wakes > wakesAtStart);
         app.Logger.LogInformation(
             "Serving {Count} clients from {Source}, {Mode} search by default{Model}. {Answers}",
             keyword.Clients.Count, source, mode.ToString().ToLowerInvariant(),
             hybrid is null ? "" : $" with {hybrid.Model.Name}",
             answers.Enabled ? $"Answers with {answers.Model!.Name}." : answers.Unavailable);
     }
+
+    private static int Milliseconds(TimeProvider time, long from, long to) => (int)Math.Round(time.GetElapsedTime(from, to).TotalMilliseconds);
+
+    // Where startup's time went, in counts only: the state file, the knowledge base (snapshot or database), then the
+    // login check, the spend and the weekly touch.
+    [LoggerMessage(EventId = 1, EventName = "StartupPhases", Level = LogLevel.Information,
+        Message = "Startup phases: state file {StateFileMs} ms, knowledge base {KnowledgeMs} ms from {Source}, spend and login "
+        + "{SpendMs} ms; total {TotalMs} ms; database woken: {Woke}")]
+    private static partial void LogPhases(ILogger logger, int stateFileMs, int knowledgeMs, int spendMs, int totalMs, string source, bool woke);
 
     // When Database:LoadDataFolderOnStartup is set (Development): migrate and load data/ as the owner, as `load` does.
     private static async Task<bool> LoadDataFolderIfSetAsync(

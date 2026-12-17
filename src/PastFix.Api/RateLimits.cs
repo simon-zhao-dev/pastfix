@@ -36,7 +36,7 @@ public static class RejectionReasons
 /// kept in the state file by the <see cref="UsageLedger"/> (so they survive a restart) and flushed with the usage rows
 /// to rejected_requests as day totals.
 /// </summary>
-public sealed class RejectionCounter(TimeProvider time)
+public sealed partial class RejectionCounter(TimeProvider time, ILogger<RejectionCounter>? logger = null)
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<(DateOnly Day, string Reason), int> _counts = [];
@@ -53,7 +53,16 @@ public sealed class RejectionCounter(TimeProvider time)
             _counts[(day, reason)] = _counts.GetValueOrDefault((day, reason)) + 1;
             Interlocked.Increment(ref _version);
         }
+
+        // The reason only: nothing about the request or who sent it.
+        if (logger is not null)
+        {
+            LogTurnedAway(logger, reason);
+        }
     }
+
+    [LoggerMessage(EventId = 1, EventName = "RequestTurnedAway", Level = LogLevel.Warning, Message = "Turned away a request: {Reason}")]
+    private static partial void LogTurnedAway(ILogger logger, string reason);
 
     /// <summary>Every count so far, by day and reason.</summary>
     public IReadOnlyDictionary<(DateOnly Day, string Reason), int> Snapshot()

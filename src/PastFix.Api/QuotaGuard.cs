@@ -9,8 +9,11 @@ namespace PastFix.Api;
 /// network failure. So at 80% of either daily quota (<c>Limits:CpuSecondsPerDay</c>, <c>Limits:BytesOutPerDay</c>) the
 /// API stops answers and every search and lookup with a 503 the app can read, until 00:00 UTC. Health keeps answering.
 /// </summary>
-public sealed class QuotaGuard(QuotaMeter meter, LimitSettings limits, RejectionCounter rejections, TimeProvider time)
+public sealed partial class QuotaGuard(
+    QuotaMeter meter, LimitSettings limits, RejectionCounter rejections, TimeProvider time, ILogger<QuotaGuard>? logger = null)
 {
+    private int _acting;
+
     /// <summary>The share of a quota at which the guard acts.</summary>
     public const double Fraction = 0.8;
 
@@ -20,7 +23,18 @@ public sealed class QuotaGuard(QuotaMeter meter, LimitSettings limits, Rejection
         var used = meter.Today();
         if (used.CpuMs < limits.CpuSecondsPerDay * 1000.0 * Fraction && used.BytesOut < limits.BytesOutPerDay * Fraction)
         {
+            if (Interlocked.Exchange(ref _acting, 0) == 1 && logger is not null)
+            {
+                LogReleased(logger);
+            }
+
             return null;
+        }
+
+        if (Interlocked.Exchange(ref _acting, 1) == 0 && logger is not null)
+        {
+            LogStopped(logger, (int)Math.Round(used.CpuMs / (limits.CpuSecondsPerDay * 10.0)),
+                (int)Math.Round(used.BytesOut * 100.0 / limits.BytesOutPerDay));
         }
 
         var now = time.GetUtcNow();
@@ -31,6 +45,15 @@ public sealed class QuotaGuard(QuotaMeter meter, LimitSettings limits, Rejection
             "The demo has used most of today's free Azure allowance and is resting until 00:00 UTC "
             + $"(in {hours.ToString(CultureInfo.InvariantCulture)} {unit}). Nothing is billed; it just stops.");
     }
+
+    // Each change of state, once: counts only.
+    [LoggerMessage(EventId = 1, EventName = "QuotaGuardStopped", Level = LogLevel.Warning,
+        Message = "Quota guard stopped answers and search: CPU {CpuPercent}% and outbound data {BytesPercent}% of the daily quotas")]
+    private static partial void LogStopped(ILogger logger, int cpuPercent, int bytesPercent);
+
+    [LoggerMessage(EventId = 2, EventName = "QuotaGuardReleased", Level = LogLevel.Information,
+        Message = "Quota guard released: both daily quotas are under 80% again")]
+    private static partial void LogReleased(ILogger logger);
 
     /// <summary>The 503 when the guard is acting, counted as a rejection; null otherwise.</summary>
     public IResult? Reject(HttpContext http)

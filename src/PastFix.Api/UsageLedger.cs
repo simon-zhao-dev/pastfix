@@ -25,7 +25,7 @@ public enum LedgerMode
 /// minutes and only when something is pending (<see cref="UsageFlusher"/>). It also holds today's spend for the cap,
 /// the quota totals and, through <see cref="RejectionCounter"/>, the rejection counts.
 /// </summary>
-public sealed class UsageLedger(
+public sealed partial class UsageLedger(
     StateDirectory directory, DatabaseActivity database, RejectionCounter rejections, TimeProvider time, ILogger<UsageLedger> logger)
     : IAnswerUsageRecorder
 {
@@ -319,7 +319,9 @@ public sealed class UsageLedger(
                 return false;
             }
 
+            var wakesBefore = database.Wakes;
             await database.RunAsync((source, ct) => UsageStore.FlushAsync(source, flush, ct), cancellationToken);
+            var woke = database.Wakes > wakesBefore;
 
             var flushed = flush.Rows.Select(r => r.Id).ToHashSet();
             lock (_lock)
@@ -335,8 +337,7 @@ public sealed class UsageLedger(
 
             rejections.ForgetBefore(today);
             await SaveAsync();
-            logger.LogInformation("Flushed {Rows} usage rows, {Quota} quota days and {Rejections} rejection counts.",
-                flush.Rows.Count, flush.Quota.Count, flush.Rejections.Count);
+            LogFlushed(logger, flush.Rows.Count, flush.Quota.Count, flush.Rejections.Count, woke);
             return true;
         }
         finally
@@ -377,6 +378,10 @@ public sealed class UsageLedger(
             logger.LogWarning("The database is still unreachable ({Message}); answers stay paused.", ex.Message);
         }
     }
+
+    [LoggerMessage(EventId = 1, EventName = "UsageFlushed", Level = LogLevel.Information,
+        Message = "Flushed {Rows} usage rows, {QuotaDays} quota days and {RejectionCounts} rejection counts; database woken: {Woke}")]
+    private static partial void LogFlushed(ILogger logger, int rows, int quotaDays, int rejectionCounts, bool woke);
 
     private async Task TryFlushAsync(string why)
     {

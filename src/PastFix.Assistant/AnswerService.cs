@@ -45,7 +45,7 @@ public sealed class AnswersUnavailableException(string message, Exception? inner
 /// filters the citations and always ends with one <c>done</c> or one <c>error</c>; it never throws, and it finishes
 /// the usage row however the answer ends.
 /// </summary>
-public sealed class AnswerService
+public sealed partial class AnswerService
 {
     /// <summary>The longest question accepted, the same as the search routes' query limit.</summary>
     public const int MaxQuestionLength = 1000;
@@ -333,7 +333,22 @@ public sealed class AnswerService
             // error_code 'abandoned'.
             _logger.LogError(ex, "Could not finish the usage row of answer {AnswerId} ({Status}).", answer.AnswerId, end.Status);
         }
+
+        LogAnswerFinished(
+            answer.AnswerId, answer.Client.Id, answer.SearchMode, end.Status, answer.Sources.Count, end.Usage.InputTokens,
+            end.Usage.OutputTokens, end.Usage.CostUsd, end.FirstTokenMs, end.TotalMs, end.CitationsValid, end.CitationsDropped,
+            end.ErrorCode);
     }
+
+    // The one line per answer: ids, modes and counts only. Never the question, the answer, a source's text or the visitor.
+    [LoggerMessage(
+        EventId = 1, EventName = "AnswerFinished", Level = LogLevel.Information,
+        Message = "Answer {AnswerId} finished: client {ClientId}, mode {Mode}, status {Status}, sources {Sources}, "
+        + "tokens in {InputTokens} out {OutputTokens}, cost {CostUsd} USD, first token {FirstTokenMs} ms, total {TotalMs} ms, "
+        + "citations valid {CitationsValid} dropped {CitationsDropped}, error {ErrorCode}")]
+    private partial void LogAnswerFinished(
+        Guid answerId, string clientId, string mode, AnswerStatus status, int sources, int? inputTokens, int? outputTokens,
+        decimal? costUsd, int? firstTokenMs, int? totalMs, int? citationsValid, int? citationsDropped, string? errorCode);
 
     private static SourceRef ToRef(Source source) => source.Kind == SourceKind.Runbook
         ? new SourceRef(source.Id, "runbook", source.Title, source.Heading, source.RunbookId, null)
