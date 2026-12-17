@@ -41,28 +41,47 @@ public sealed partial class RejectionCounter(TimeProvider time, ILogger<Rejectio
     private readonly Lock _lock = new();
     private readonly Dictionary<(DateOnly Day, string Reason), int> _counts = [];
     private long _version;
+    private readonly Dictionary<string, (DateTimeOffset Last, int Skipped)> _logged = [];
+
+    /// <summary>The shortest time between two log lines for one reason.</summary>
+    public static readonly TimeSpan LogEvery = TimeSpan.FromMinutes(1);
 
     /// <summary>Goes up with every change, so the ledger knows when there is something to save or flush.</summary>
     public long Version => Interlocked.Read(ref _version);
 
     public void Count(string reason)
     {
-        var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        var now = time.GetUtcNow();
+        var day = DateOnly.FromDateTime(now.UtcDateTime);
+        int? suppressed = null;
         lock (_lock)
         {
             _counts[(day, reason)] = _counts.GetValueOrDefault((day, reason)) + 1;
             Interlocked.Increment(ref _version);
+
+            // At most one line per reason per minute, so a flood can't fill the log; the counts above stay exact.
+            var (last, skipped) = _logged.GetValueOrDefault(reason);
+            if (logger is not null && (last == default || now - last >= LogEvery))
+            {
+                _logged[reason] = (now, 0);
+                suppressed = skipped;
+            }
+            else
+            {
+                _logged[reason] = (last, skipped + 1);
+            }
         }
 
-        // The reason only: nothing about the request or who sent it.
-        if (logger is not null)
+        // The reason and a count only: nothing about the request or who sent it.
+        if (suppressed is { } more)
         {
-            LogTurnedAway(logger, reason);
+            LogTurnedAway(logger!, reason, more);
         }
     }
 
-    [LoggerMessage(EventId = 1, EventName = "RequestTurnedAway", Level = LogLevel.Warning, Message = "Turned away a request: {Reason}")]
-    private static partial void LogTurnedAway(ILogger logger, string reason);
+    [LoggerMessage(EventId = 1, EventName = "RequestTurnedAway", Level = LogLevel.Warning,
+        Message = "Turned away a request: {Reason} ({Suppressed} more since the last line)")]
+    private static partial void LogTurnedAway(ILogger logger, string reason, int suppressed);
 
     /// <summary>Every count so far, by day and reason.</summary>
     public IReadOnlyDictionary<(DateOnly Day, string Reason), int> Snapshot()

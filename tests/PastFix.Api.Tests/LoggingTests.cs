@@ -24,7 +24,7 @@ public class LoggingTests
     private static ScriptedChatClient Chat() => new(Text("Recreate the profile [DC-1042]."), Usage(120, 45, 0.0003m), Finish("stop"));
 
     private static async Task<LogFactory> StartAsync(
-        InMemoryLogProvider logs, bool hybrid = false, string? defaultLevel = null, ScriptedChatClient? chat = null)
+        InMemoryLogProvider logs, bool hybrid = false, string? defaultLevel = null, ScriptedChatClient? chat = null, TimeProvider? time = null)
     {
         var settings = new Dictionary<string, string?> { ["Proxy:TrustForwardedHeaders"] = "true" };
         if (defaultLevel is not null)
@@ -33,7 +33,7 @@ public class LoggingTests
             settings["Logging:LogLevel:Default"] = defaultLevel;
         }
 
-        var factory = new LogFactory(logs, settings, hybrid) { ScriptedChat = chat ?? Chat() };
+        var factory = new LogFactory(logs, settings, hybrid) { ScriptedChat = chat ?? Chat(), Time = time };
         await factory.InitializeAsync();
         return factory;
     }
@@ -161,7 +161,37 @@ public class LoggingTests
         var line = Assert.Single(logs.Entries, e => e.EventId.Name == "RequestTurnedAway");
         Assert.Equal(LogLevel.Warning, line.Level);
         Assert.Equal(RejectionReasons.AnswerLimit, line.State["Reason"]);
-        Assert.Equal(["Reason"], line.State.Keys.Where(k => k != "{OriginalFormat}"));
+        Assert.Equal(["Reason", "Suppressed"], line.State.Keys.Where(k => k != "{OriginalFormat}"));
+        Assert.Equal(0, line.State["Suppressed"]);
+    }
+
+    [Fact]
+    public async Task Rejection_warnings_are_throttled_per_reason_per_minute()
+    {
+        var logs = new InMemoryLogProvider();
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon());
+        await using var factory = await StartAsync(logs, time: time);
+        var rejections = factory.Services.GetRequiredService<RejectionCounter>();
+        List<LogEntry> Lines(string reason) =>
+            [.. logs.Entries.Where(e => e.EventId.Name == "RequestTurnedAway" && (string?)e.State["Reason"] == reason)];
+
+        for (var i = 0; i < 100; i++)
+        {
+            rejections.Count(RejectionReasons.AnswerLimit);
+        }
+
+        Assert.Single(Lines(RejectionReasons.AnswerLimit));
+        rejections.Count(RejectionReasons.Busy);
+        Assert.Single(Lines(RejectionReasons.Busy));
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        rejections.Count(RejectionReasons.AnswerLimit);
+        var lines = Lines(RejectionReasons.AnswerLimit);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(99, lines[1].State["Suppressed"]);
+        Assert.Contains("99 more", lines[1].Message);
+        // The counts themselves stay exact.
+        Assert.Equal(101, rejections.For(DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime))[RejectionReasons.AnswerLimit]);
     }
 
     [Fact]
