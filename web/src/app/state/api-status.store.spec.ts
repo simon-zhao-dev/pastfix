@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import type { HealthResponse } from '../api/api-client';
+import { pauseMessage } from '../components/wake-banner/wake-banner';
 import { ApiStatusStore } from './api-status.store';
 
 export const healthy: HealthResponse = {
@@ -97,6 +98,24 @@ describe('ApiStatusStore', () => {
     expect(store.pause()).toEqual({ reason: 'daily-cap', until: new Date('2026-12-18T00:00:00Z') });
     expect(store.searchPaused()).toBe(false);
     expect(store.pause()).not.toBeNull();
+  });
+
+  it('state-unwritable is a pause, from health and from a problem type', () => {
+    const { store, http } = setup();
+    http.expectOne('/api/health').flush({ ...healthy, answers: false, pausedUntil: null, pauseReason: 'state-unwritable' });
+    expect(store.pause()).toEqual({ reason: 'state-unwritable', until: null });
+    expect(store.searchPaused()).toBe(false);
+    store.clearPause();
+    store.notePause('urn:pastfix:problem:state-unwritable', null);
+    expect(store.pause()?.reason).toBe('state-unwritable');
+  });
+
+  it('a pause reason this app does not know is still a pause, with a generic message', () => {
+    const { store, http } = setup();
+    http.expectOne('/api/health').flush({ ...healthy, answers: false, pausedUntil: null, pauseReason: 'something-new' });
+    expect(store.pause()).toEqual({ reason: 'something-new', until: null });
+    expect(store.searchPaused()).toBe(false);
+    expect(pauseMessage('something-new', null)).toBe('Answers are paused for now. Keyword search still works.');
   });
 
   it('a daily-quota problem pauses search too', () => {

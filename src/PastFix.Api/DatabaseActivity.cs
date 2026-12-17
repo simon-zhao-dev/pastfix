@@ -28,6 +28,8 @@ public sealed class DatabaseActivity(
     private readonly Lock _lock = new();
     private DateTimeOffset? _lastTouch;
     private int _wakes;
+    private DateOnly _wakesDay;
+    private int _wakesOnDay;
     private readonly bool _privilegedAllowed = config.GetValue<bool>(KnowledgeBaseStartup.AllowPrivilegedLoginSetting);
     private volatile bool _loginChecked;
     private volatile bool _loginRecorded;
@@ -45,8 +47,34 @@ public sealed class DatabaseActivity(
         }
     }
 
-    /// <summary>Calls that found the database idle for over <see cref="IdleTimeout"/>, since this process started.</summary>
+    /// <summary>Calls that found the database idle for over <see cref="IdleTimeout"/>, since this process started (see <see cref="WakesToday"/>).</summary>
     public int Wakes => Volatile.Read(ref _wakes);
+
+    /// <summary>
+    /// Wakes counted today (UTC), including those an earlier process recorded in the state file: the admin page's figure.
+    /// </summary>
+    public int WakesToday
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _wakesDay == Today() ? _wakesOnDay : 0;
+            }
+        }
+    }
+
+    /// <summary>The day's wake count for the state file; null before the first wake.</summary>
+    public DayCount? WakesRecord
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _wakesOnDay > 0 ? new DayCount(_wakesDay, _wakesOnDay) : null;
+            }
+        }
+    }
 
     public bool IsAwake => LastTouch is { } last && time.GetUtcNow() - last < AwakeWindow;
 
@@ -89,8 +117,11 @@ public sealed class DatabaseActivity(
     public Task EnsureLoginCheckedAsync(CancellationToken cancellationToken = default) =>
         LoginChecked ? Task.CompletedTask : RunAsync((_, _) => Task.CompletedTask, cancellationToken);
 
-    /// <summary>The last touch, and the checked login, that the state file remembers from an earlier process.</summary>
-    public void Restore(DateTimeOffset? lastTouch, string? checkedLogin = null)
+    /// <summary>
+    /// The last touch, the checked login and today's wakes that the state file remembers from an earlier process. Wakes
+    /// from another day are left behind; this process's own wakes are added to today's.
+    /// </summary>
+    public void Restore(DateTimeOffset? lastTouch, string? checkedLogin = null, DayCount? wakes = null)
     {
         if (checkedLogin is not null && string.Equals(checkedLogin, Login, StringComparison.Ordinal))
         {
@@ -102,6 +133,17 @@ public sealed class DatabaseActivity(
             if (lastTouch > _lastTouch || _lastTouch is null)
             {
                 _lastTouch = lastTouch;
+            }
+
+            var today = Today();
+            if (wakes is { } recorded && recorded.Day == today)
+            {
+                if (_wakesDay != today)
+                {
+                    (_wakesDay, _wakesOnDay) = (today, 0);
+                }
+
+                _wakesOnDay += recorded.Count;
             }
         }
     }
@@ -177,6 +219,13 @@ public sealed class DatabaseActivity(
             if (_lastTouch is not { } last || now - last > IdleTimeout)
             {
                 _wakes++;
+                var today = DateOnly.FromDateTime(now.UtcDateTime);
+                if (_wakesDay != today)
+                {
+                    (_wakesDay, _wakesOnDay) = (today, 0);
+                }
+
+                _wakesOnDay++;
                 logger.LogInformation("Database call after {Idle} idle: counted as wake {Wakes}.",
                     _lastTouch is { } l ? (now - l).ToString(@"d\.hh\:mm\:ss") : "an unknown time", _wakes);
             }
@@ -184,6 +233,8 @@ public sealed class DatabaseActivity(
             _lastTouch = now;
         }
     }
+
+    private DateOnly Today() => DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
 
     /// <summary>
     /// Row-level security does not apply to a superuser, a BYPASSRLS role or a table's owner, so serving as one would

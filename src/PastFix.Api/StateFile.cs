@@ -23,6 +23,10 @@ public sealed record QuotaTotals(long CpuMs, long BytesOut)
 /// A fingerprint (a hash of user, host, port and database; never the password) of the login last checked to be
 /// unprivileged. A start with any other login checks it again before serving, even from the snapshot.
 /// </param>
+/// <param name="LastFlush">The last flush (or recovery check) that could wake the database: flushes are 30 minutes apart.</param>
+/// <param name="UnflushedSince">When the oldest quota or rejection change not yet in the database was made; null when none.</param>
+/// <param name="EarlierDays">Earlier UTC days' quota and rejection totals not yet flushed (after a restart past midnight).</param>
+/// <param name="NeonWakes">The database wakes counted on one UTC day, across restarts (the admin page's figure).</param>
 public sealed record DemoState(
     int Format,
     DateOnly Day,
@@ -31,10 +35,20 @@ public sealed record DemoState(
     IReadOnlyDictionary<string, int> Rejections,
     IReadOnlyList<AnswerUsageRecord> Pending,
     DateTimeOffset? LastDatabaseTouch,
-    string? CheckedLogin = null)
+    string? CheckedLogin = null,
+    DateTimeOffset? LastFlush = null,
+    DateTimeOffset? UnflushedSince = null,
+    IReadOnlyList<DayCounters>? EarlierDays = null,
+    DayCount? NeonWakes = null)
 {
     public const int CurrentFormat = 1;
 }
+
+/// <summary>One earlier UTC day's quota and rejection totals, kept in the state file until they are flushed.</summary>
+public sealed record DayCounters(DateOnly Day, QuotaTotals Quota, IReadOnlyDictionary<string, int> Rejections);
+
+/// <summary>A count for one UTC day.</summary>
+public sealed record DayCount(DateOnly Day, int Count);
 
 /// <summary>
 /// Reads and writes state.json. One writer (the <see cref="UsageLedger"/>, behind a semaphore), and no file locks,

@@ -81,7 +81,8 @@ public static class Endpoints
 /// <summary>
 /// SearchMode is the default mode; SearchModes lists every mode a request can choose. EmbeddingModel is null in
 /// keyword mode. Answers is false when the server has no chat model or no OpenRouter key, or while answers are paused.
-/// PauseReason says why they are paused (daily-cap, daily-quota, update-pending or database-paused; null when they aren't), and
+/// PauseReason says why they are paused (daily-cap, daily-quota, update-pending, database-paused or state-unwritable; null
+/// when they aren't; a client should treat an unknown value as a generic pause), and
 /// Challenge is true when answers need a Turnstile token (the browser then shows the widget). PausedUntil when the pause ends (00:00 UTC for the daily cap; null when not known).
 /// </summary>
 public sealed record HealthResponse(

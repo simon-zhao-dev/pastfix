@@ -1,7 +1,7 @@
 import { Component, computed, inject } from '@angular/core';
 import { ApiStatusStore, hoursUntil, type PauseReason } from '../../state/api-status.store';
 
-/** What each pause says. `daily-quota` is the only one that also stops search. */
+/** What each pause says. `daily-quota` is the only one that also stops search; a reason this build doesn't know gets a generic line. */
 export function pauseMessage(reason: PauseReason, until: Date | null): string {
   const hours = hoursUntil(until);
   switch (reason) {
@@ -13,6 +13,10 @@ export function pauseMessage(reason: PauseReason, until: Date | null): string {
       return "Answers are paused because the demo's database has used its free allowance for the month. Keyword search still works.";
     case 'update-pending':
       return 'The demo is being updated, so answers are paused for a moment. Keyword search still works.';
+    case 'state-unwritable':
+      return "Answers are paused because the demo can't record their usage right now; they come back shortly. Keyword search still works.";
+    default:
+      return 'Answers are paused for now. Keyword search still works.';
   }
 }
 

@@ -223,11 +223,13 @@ public static partial class KnowledgeBaseStartup
 
         var spendDone = time.GetTimestamp();
 
-        // So the next start finds today's spend (and the touch) without the database.
-        await ledger.SaveAsync();
+        // So the next start finds today's spend (and the touch) without the database. A failure pauses answers.
+        await ledger.TrySaveAsync();
 
-        // Rows an earlier process left pending go out now if startup woke the database anyway.
-        if (database.IsAwake && ledger.Pending.Count > 0)
+        // Rows an earlier process left pending go out now if startup woke the database anyway, or if they have waited 30
+        // minutes and the last flush was 30 minutes ago: F1 unloads after 20 idle minutes, so a short visit's usage is
+        // flushed by the next start.
+        if (ledger.Mode == LedgerMode.Writable && !database.Paused && ((database.IsAwake && ledger.Pending.Count > 0) || ledger.FlushDue))
         {
             try
             {

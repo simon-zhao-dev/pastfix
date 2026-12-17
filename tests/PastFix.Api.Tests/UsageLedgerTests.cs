@@ -98,6 +98,208 @@ public class UsageLedgerTests
     }
 
     [Fact]
+    public async Task Flush_waits_until_the_oldest_unflushed_item_is_30_minutes_old()
+    {
+        var time = new FakeTimeProvider(Noon());
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        await using var factory = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        Asleep(time);
+        await Minutes(time, 10);
+        await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+
+        // The minute ticks run (one passes 30 minutes after the start), but the row is only 25 minutes old: nothing goes
+        // out yet.
+        await Minutes(time, 25);
+        Assert.Empty(await UsageRowsAsync(factory));
+
+        await Minutes(time, 5);
+        Assert.True(await Eventually(async () => (await UsageRowsAsync(factory)).Count == 1));
+        Assert.True(await Eventually(async () => (await StateFile.ReadAsync(dir))!.Pending.Count == 0));
+    }
+
+    [Fact]
+    public async Task Short_visit_is_flushed_by_the_next_start_once_it_is_30_minutes_old()
+    {
+        // F1 unloads after 20 idle minutes, so a short visit never reaches a 30 minute tick: the next start flushes it.
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        var time = new FakeTimeProvider(Noon());
+        DatabaseLogins logins;
+        Guid loadId;
+        await using (var visit = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time })
+        {
+            await visit.InitializeAsync();
+            var http = visit.CreateClient();
+            Asleep(time);
+            await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+            await Minutes(time, 20);
+            Assert.Empty(await UsageRowsAsync(visit));
+            logins = visit.DatabaseLogins;
+            loadId = await visit.DatabaseLoadIdAsync();
+        }
+
+        // 25 minutes after the answer: too soon, and a snapshot start touches nothing.
+        await using (var early = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddMinutes(30)) })
+        {
+            await early.InitializeAsync();
+            early.CreateClient();
+            Assert.Equal(0, early.Connections);
+            Assert.Single(early.Ledger.Pending);
+        }
+
+        await using var later = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddHours(3)) };
+        await later.InitializeAsync();
+        later.CreateClient();
+
+        Assert.Equal("completed", Assert.Single(await UsageRowsAsync(later)).Status);
+        Assert.Empty(later.Ledger.Pending);
+        var state = (await StateFile.ReadAsync(dir))!;
+        Assert.Empty(state.Pending);
+        Assert.Equal(Noon().AddHours(3), state.LastFlush);
+    }
+
+    [Fact]
+    public async Task Next_start_waits_30_minutes_after_the_last_flush()
+    {
+        // At most 48 wakes a day: a start that finds old rows but a flush less than 30 minutes ago leaves them.
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        var time = new FakeTimeProvider(Noon());
+        DatabaseLogins logins;
+        Guid loadId;
+        await using (var visit = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time })
+        {
+            await visit.InitializeAsync();
+            var http = visit.CreateClient();
+            Asleep(time);
+            await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+            logins = visit.DatabaseLogins;
+            loadId = await visit.DatabaseLoadIdAsync();
+        }
+
+        var state = (await StateFile.ReadAsync(dir))!;
+        await StateFile.WriteAsync(dir, state with { LastFlush = Noon().AddMinutes(50) });
+
+        await using var restarted = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddMinutes(60)) };
+        await restarted.InitializeAsync();
+        restarted.CreateClient();
+
+        Assert.Equal(0, restarted.Connections);
+        Assert.Single(restarted.Ledger.Pending);
+    }
+
+    [Fact]
+    public async Task Earlier_days_counters_survive_a_restart_after_midnight()
+    {
+        var evening = Noon().AddHours(11).AddMinutes(40);
+        var dir = DemoApiFactory.NewStateDir();
+        DatabaseLogins logins;
+        Guid loadId;
+        await using (var factory = new DemoApiFactory { StateDir = dir, Time = new FakeTimeProvider(evening) })
+        {
+            await factory.InitializeAsync();
+            factory.CreateClient();
+            var rejections = factory.Services.GetRequiredService<RejectionCounter>();
+            rejections.Count(RejectionReasons.Busy);
+            rejections.Count(RejectionReasons.Busy);
+            factory.Ledger.RecordQuota(new QuotaTotals(41200, 9120000));
+            await factory.Ledger.SaveAsync();
+            logins = factory.DatabaseLogins;
+            loadId = await factory.DatabaseLoadIdAsync();
+        }
+
+        // A start after midnight writes the state file for the new day, before anything was flushed...
+        await using (var afterMidnight = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(evening.AddMinutes(25)) })
+        {
+            await afterMidnight.InitializeAsync();
+            afterMidnight.CreateClient();
+            Assert.Equal(0, afterMidnight.Connections);
+        }
+
+        // ...and the next start still has yesterday's totals to send.
+        await using var next = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(evening.AddMinutes(26)) };
+        await next.InitializeAsync();
+        next.CreateClient();
+        Assert.True(await next.Ledger.FlushAsync());
+
+        var (_, _, cpuMs, bytesOut, busy) = await DemoApiFactory.TotalsAsync(logins);
+        Assert.Equal((41200L, 9120000L, 2), (cpuMs, bytesOut, busy));
+    }
+
+    [Fact]
+    public async Task Neon_wakes_today_survive_a_restart()
+    {
+        var dir = DemoApiFactory.NewStateDir();
+        DatabaseLogins logins;
+        Guid loadId;
+        await using (var first = new DemoApiFactory { StateDir = dir, Time = new FakeTimeProvider(Noon()) })
+        {
+            await first.InitializeAsync();
+            first.CreateClient();
+            // Startup read the database: the first wake of the day.
+            Assert.Equal(1, first.Services.GetRequiredService<DatabaseActivity>().WakesToday);
+            logins = first.DatabaseLogins;
+            loadId = await first.DatabaseLoadIdAsync();
+        }
+
+        await using (var second = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddHours(1)) })
+        {
+            await second.InitializeAsync();
+            second.CreateClient();
+            var database = second.Services.GetRequiredService<DatabaseActivity>();
+            Assert.Equal(0, second.Connections);
+            Assert.Equal(1, database.WakesToday);
+
+            // An admin visit an hour later wakes it again.
+            await database.TouchAsync();
+            Assert.Equal(2, database.WakesToday);
+        }
+
+        // The next UTC day starts at zero.
+        await using var tomorrow = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddDays(1)) };
+        await tomorrow.InitializeAsync();
+        tomorrow.CreateClient();
+        Assert.Equal(0, tomorrow.Services.GetRequiredService<DatabaseActivity>().WakesToday);
+    }
+
+    [Fact]
+    public async Task State_file_that_cannot_be_written_pauses_answers_until_it_can()
+    {
+        var time = new FakeTimeProvider(Noon());
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        await using var factory = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        Asleep(time);
+
+        // A directory where the write's temporary file goes: every write fails, as on a broken or full share.
+        var blocker = Path.Combine(dir, StateFile.FileName + ".tmp");
+        Directory.CreateDirectory(blocker);
+        var events = await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+        var health = await http.GetFromJsonAsync<HealthResponse>("/api/health");
+        var refused = await PostAsync(http, "dental-clinic", OutlookQuestion);
+        var search = await http.GetAsync("/api/clients/dental-clinic/tickets/search?q=outlook");
+
+        // The answer that was already streamed ends normally; the next ones wait.
+        Assert.Equal("done", events[^1].Event);
+        Assert.Equal((false, null, PauseReasons.StateUnwritable), (health!.Answers, health.PausedUntil, health.PauseReason));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        Assert.Equal("urn:pastfix:problem:state-unwritable", JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement.GetProperty("type").GetString());
+        Assert.Single(chat.Calls);
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+
+        // The 60 second save tries again; once it works, answers resume and the row is on disk.
+        Directory.Delete(blocker);
+        time.Advance(UsageFlusher.SaveEvery);
+        Assert.True(await Eventually(async () => (await http.GetFromJsonAsync<HealthResponse>("/api/health"))!.PauseReason is null));
+        Assert.Single((await StateFile.ReadAsync(dir))!.Pending);
+    }
+
+    [Fact]
     public async Task Cap_survives_a_restart()
     {
         var dir = DemoApiFactory.NewStateDir();
@@ -226,6 +428,16 @@ public class UsageLedgerTests
         foreach (var secret in new[] { "canary-question", "canary-answer", "Outlook", "DC-1042", "203.0.113.77", "Recreate" })
         {
             Assert.DoesNotContain(secret, text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // Advances fake time a minute at a time, so each minute tick of the flusher runs and settles.
+    private static async Task Minutes(FakeTimeProvider time, int minutes)
+    {
+        for (var i = 0; i < minutes; i++)
+        {
+            time.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(10);
         }
     }
 

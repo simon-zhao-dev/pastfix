@@ -119,7 +119,7 @@ public static class AdminEndpoints
 
             var response = AdminReports.Build(
                 report, ledger.Pending, today, from, ledger.SpentToday, DailyCap.LimitUsd, meter.Today(),
-                rejections.For(today), ledger.Reservations, database.Wakes, limits);
+                rejections.For(today), ledger.Reservations, database.WakesToday, limits);
             return Results.Ok(response);
         })
         .Produces<AdminUsageResponse>()

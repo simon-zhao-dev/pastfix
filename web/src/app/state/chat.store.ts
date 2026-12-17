@@ -7,7 +7,9 @@ import { SessionStore } from './session.store';
 
 /** Problems after which the turn offers keyword results for the same question (search itself still works). */
 const SEARCH_INSTEAD = new Set(
-  ['answer-limit', 'daily-cap', 'hybrid-limit', 'database-paused', 'update-pending', 'challenge-unavailable'].map((t) => `urn:pastfix:problem:${t}`),
+  ['answer-limit', 'daily-cap', 'hybrid-limit', 'database-paused', 'update-pending', 'state-unwritable', 'challenge-unavailable'].map(
+    (t) => `urn:pastfix:problem:${t}`,
+  ),
 );
 
 export type TurnStatus = 'streaming' | 'done' | 'refused' | 'error' | 'cancelled';

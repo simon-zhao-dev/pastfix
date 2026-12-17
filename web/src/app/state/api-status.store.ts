@@ -12,14 +12,17 @@ const RECHECK_MS = 60_000;
 
 /** `checking` until the first answer is slow, `waking` after 1.5 s, `unreachable` after 90 s, `failed` on a problem response. */
 export type ApiState = 'checking' | 'ok' | 'waking' | 'unreachable' | 'failed';
-export type PauseReason = 'daily-cap' | 'daily-quota' | 'database-paused' | 'update-pending';
+export type KnownPauseReason = 'daily-cap' | 'daily-quota' | 'database-paused' | 'update-pending' | 'state-unwritable';
+/** A reason health may send that this build doesn't know yet is still a pause (shown with a generic message). */
+export type PauseReason = KnownPauseReason | (string & {});
 export interface Pause {
   reason: PauseReason;
   until: Date | null;
 }
 
 const PROBLEM_PREFIX = 'urn:pastfix:problem:';
-const REASONS: readonly string[] = ['daily-cap', 'daily-quota', 'database-paused', 'update-pending'];
+/** The problem types that are pauses; other problem types (a visitor limit, say) are not. */
+const REASONS: readonly string[] = ['daily-cap', 'daily-quota', 'database-paused', 'update-pending', 'state-unwritable'];
 
 /**
  * Whether the API is up, from `GET /api/health` at app start. A cold F1 app answers late or not at all, so a network
@@ -48,10 +51,9 @@ export class ApiStatusStore {
   readonly pause = computed<Pause | null>(() => {
     const health = this.health();
     const reason = health?.pauseReason;
-    const fromHealth: Pause | null =
-      reason && REASONS.includes(reason)
-        ? { reason: reason as PauseReason, until: health.pausedUntil ? new Date(health.pausedUntil) : null }
-        : null;
+    const fromHealth: Pause | null = reason
+      ? { reason, until: health.pausedUntil ? new Date(health.pausedUntil) : null }
+      : null;
     const now = this.now();
     return [fromHealth, this.reported()].find((p) => p && (p.until === null || p.until.getTime() > now)) ?? null;
   });
@@ -76,7 +78,7 @@ export class ApiStatusStore {
     const reason = type?.startsWith(PROBLEM_PREFIX) ? type.slice(PROBLEM_PREFIX.length) : null;
     if (reason && REASONS.includes(reason)) {
       const until = retryAfterSeconds === null ? null : new Date(Date.now() + retryAfterSeconds * 1000);
-      this.reported.set({ reason: reason as PauseReason, until });
+      this.reported.set({ reason, until });
       this.watchPause();
     }
   }

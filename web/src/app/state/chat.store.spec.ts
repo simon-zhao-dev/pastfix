@@ -203,6 +203,14 @@ describe('ChatStore', () => {
       expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:daily-cap', 3600);
     });
 
+    it('state-unwritable 503 shows the detail and asks for keyword results', async () => {
+      limited('urn:pastfix:problem:state-unwritable', 503, "Answers are paused because the demo can't record their usage right now.");
+      const store = setup();
+      await store.ask('q');
+      expect(store.current()).toMatchObject({ status: 'error', searchInstead: true });
+      expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:state-unwritable', null);
+    });
+
     it('busy and daily-quota show the detail without keyword results', async () => {
       for (const type of ['busy', 'daily-quota']) {
         const calls = limited(`urn:pastfix:problem:${type}`, type === 'busy' ? 429 : 503, `detail ${type}`, '5');

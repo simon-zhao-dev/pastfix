@@ -34,6 +34,7 @@ public static class PauseReasons
     public const string DailyCap = RejectionReasons.DailyCap;
     public const string DatabasePaused = "database-paused";
     public const string UpdatePending = "update-pending";
+    public const string StateUnwritable = "state-unwritable";
     public const string DailyQuota = RejectionReasons.DailyQuota;
 }
 
@@ -42,14 +43,18 @@ public sealed record Pause(string Reason, DateTimeOffset? Until, string Detail);
 
 /// <summary>
 /// What pauses answers right now, without touching the database: an update pending (the schema is behind), the
-/// database unreachable at startup, or the daily cap. Search keeps working through all three.
+/// database unreachable at startup, a state file that can't be written, or the daily cap. Search keeps working
+/// through all four.
 /// </summary>
-public sealed class AnswerPauses(DailyCap cap, DatabaseActivity database)
+public sealed class AnswerPauses(DailyCap cap, DatabaseActivity database, UsageLedger ledger)
 {
     public const string UpdatePendingDetail = "The demo is being updated; answers are back shortly. Search works meanwhile.";
 
     public const string DatabasePausedDetail =
         "Answers are paused because the demo's database can't be reached, so usage can't be recorded. Search works meanwhile.";
+
+    public const string StateUnwritableDetail =
+        "Answers are paused because the demo can't record their usage right now; they come back shortly. Search works meanwhile.";
 
     public const string DailyCapDetail = "Today's budget for AI answers is used; answers come back at 00:00 UTC. Search works meanwhile.";
 
@@ -60,6 +65,7 @@ public sealed class AnswerPauses(DailyCap cap, DatabaseActivity database)
     public Pause? Current() =>
         UpdatePending ? new Pause(PauseReasons.UpdatePending, null, UpdatePendingDetail)
         : database.Paused ? new Pause(PauseReasons.DatabasePaused, null, DatabasePausedDetail)
+        : ledger.StateUnwritable ? new Pause(PauseReasons.StateUnwritable, null, StateUnwritableDetail)
         : cap.IsReached ? new Pause(PauseReasons.DailyCap, cap.NextReset, DailyCapDetail)
         : null;
 

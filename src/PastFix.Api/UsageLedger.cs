@@ -21,9 +21,11 @@ public enum LedgerMode
 /// The answers' usage, kept so the database can sleep (plan 3.5 and 4.6). It is the <see cref="IAnswerUsageRecorder"/>:
 /// an answer's start is held in memory (the daily cap has already reserved its worst-case cost); when it finishes, its
 /// row and cost go into the state file before the answer's <c>done</c> event is sent, and to the database straight away
-/// only if the database was touched in the last 4 minutes. Otherwise the row waits for the next flush, at most every 30
-/// minutes and only when something is pending (<see cref="UsageFlusher"/>). It also holds today's spend for the cap,
-/// the quota totals and, through <see cref="RejectionCounter"/>, the rejection counts.
+/// only if the database was touched in the last 4 minutes. Otherwise the row waits for a flush: once the oldest item not
+/// in the database is 30 minutes old and the last flush was 30 minutes ago (<see cref="FlushDue"/>, checked every minute
+/// and at startup, so at most 48 wakes a day). It also holds today's spend for the cap, the quota totals (every day not
+/// flushed yet) and, through <see cref="RejectionCounter"/>, the rejection counts. If the state file can't be written,
+/// answers pause (<see cref="StateUnwritable"/>) until a write works again.
 /// </summary>
 public sealed partial class UsageLedger(
     StateDirectory directory, DatabaseActivity database, RejectionCounter rejections, TimeProvider time, ILogger<UsageLedger> logger)
@@ -42,8 +44,71 @@ public sealed partial class UsageLedger(
     private long _savedCounters = -1;
     private long _flushedQuota;
     private long _flushedRejections;
+    private DateTimeOffset? _countersDirtySince;
+    private DateTimeOffset? _lastFlush;
+    private volatile bool _stateUnwritable;
+
+    /// <summary>The oldest unflushed item and the last flush must both be at least this old before a flush wakes the database.</summary>
+    public static readonly TimeSpan FlushAfter = TimeSpan.FromMinutes(30);
 
     public LedgerMode Mode { get; private set; } = LedgerMode.Unseeded;
+
+    /// <summary>
+    /// The last write of the state file failed: answers pause (<c>state-unwritable</c>), since a finished answer could
+    /// no longer be kept across a restart and the daily cap could be lost. Cleared by the next write that works.
+    /// </summary>
+    public bool StateUnwritable => _stateUnwritable;
+
+    /// <summary>The last flush (or recovery check) that could wake the database, from this process or the state file.</summary>
+    public DateTimeOffset? LastFlush
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lastFlush;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a flush may wake the database now: something is unflushed, the oldest of it (a row's completion, or the
+    /// first quota or rejection change since the last flush) is at least 30 minutes old, and the last flush was at least
+    /// 30 minutes ago.
+    /// </summary>
+    public bool FlushDue
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var now = time.GetUtcNow();
+                NoteCounterChanges(now);
+                DateTimeOffset? oldest = CountersDirty() ? _countersDirtySince : null;
+                foreach (var row in _pending)
+                {
+                    if (oldest is null || row.CompletedAt < oldest)
+                    {
+                        oldest = row.CompletedAt;
+                    }
+                }
+
+                return oldest is { } o && now - o >= FlushAfter && LastFlushLongAgo(now);
+            }
+        }
+    }
+
+    /// <summary>Whether the last flush or recovery check was at least 30 minutes ago (or never).</summary>
+    public bool RecoveryDue
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return LastFlushLongAgo(time.GetUtcNow());
+            }
+        }
+    }
 
     /// <summary>The cost of today's (UTC) finished answers.</summary>
     public decimal SpentToday
@@ -97,7 +162,8 @@ public sealed partial class UsageLedger(
 
     /// <summary>
     /// Takes up what an earlier process saved. A state file from an earlier UTC day gives no spend, quota or rejections
-    /// for today, but its pending rows are kept until they are flushed. <paramref name="writable"/> is false in degraded mode.
+    /// for today, but its pending rows and its days' counters are kept until they are flushed. <paramref name="writable"/>
+    /// is false in degraded mode.
     /// </summary>
     public void Restore(DemoState state, bool writable = true)
     {
@@ -105,25 +171,33 @@ public sealed partial class UsageLedger(
         {
             _day = state.Day;
             _cost = state.ModelCostUsd;
-            if (state.Quota != QuotaTotals.Zero)
+            foreach (var (day, quota, counts) in (state.EarlierDays ?? []).Append(new DayCounters(state.Day, state.Quota, state.Rejections)))
             {
-                _quota[state.Day] = state.Quota;
-                _quotaVersion++;
-            }
+                if (quota != QuotaTotals.Zero)
+                {
+                    _quota[day] = quota;
+                    _quotaVersion++;
+                }
 
-            if (state.Rejections.Count > 0)
-            {
-                rejections.Restore(state.Day, state.Rejections);
+                if (counts.Count > 0)
+                {
+                    rejections.Restore(day, counts);
+                }
             }
 
             _pending.AddRange(state.Pending.Where(p => _pending.All(q => q.Id != p.Id)));
+            _lastFlush = state.LastFlush;
+
+            // The saving process knew whether its counters were all in the database; if not, they go with the next batch
+            // (day totals, so sending them again is harmless).
+            _countersDirtySince = state.UnflushedSince;
+            _flushedQuota = state.UnflushedSince is null ? _quotaVersion : -1;
+            _flushedRejections = state.UnflushedSince is null ? rejections.Version : -1;
             Roll();
             Mode = writable ? LedgerMode.Writable : LedgerMode.ReadOnly;
         }
 
-        // Not known to be in the database: flushed with the next batch (day totals, so that is harmless).
-        _flushedRejections = state.Rejections.Count > 0 ? -1 : rejections.Version;
-        database.Restore(state.LastDatabaseTouch, state.CheckedLogin);
+        database.Restore(state.LastDatabaseTouch, state.CheckedLogin, state.NeonWakes);
     }
 
     /// <summary>Today's spend and quota totals from the database, when there is no usable state file.</summary>
@@ -139,6 +213,7 @@ public sealed partial class UsageLedger(
             }
 
             _flushedQuota = _quotaVersion;
+            _countersDirtySince = null;
             Mode = LedgerMode.Writable;
         }
     }
@@ -154,6 +229,7 @@ public sealed partial class UsageLedger(
             Roll();
             _quota[_day] = today;
             _quotaVersion++;
+            _countersDirtySince ??= time.GetUtcNow();
         }
     }
 
@@ -220,15 +296,8 @@ public sealed partial class UsageLedger(
             _pending.Add(row);
         }
 
-        try
-        {
-            await SaveAsync();
-        }
-        catch (Exception ex)
-        {
-            // The spend is still counted in memory; the next write (or the flush) gets the row out.
-            logger.LogError(ex, "Could not write the state file after answer {AnswerId}.", answerId);
-        }
+        // A failure pauses answers; the spend is still counted in memory, and the next write that works gets the row out.
+        await TrySaveAsync();
 
         if (database.IsAwake)
         {
@@ -253,10 +322,18 @@ public sealed partial class UsageLedger(
             lock (_lock)
             {
                 Roll();
+                NoteCounterChanges(time.GetUtcNow());
                 counters = CountersVersion();
+                var counts = rejections.Snapshot();
+                var earlier = _quota.Keys.Concat(counts.Keys.Select(k => k.Day)).Where(d => d < _day).Distinct().Order()
+                    .Select(d => new DayCounters(
+                        d, _quota.GetValueOrDefault(d, QuotaTotals.Zero),
+                        counts.Where(c => c.Key.Day == d).ToDictionary(c => c.Key.Reason, c => c.Value, StringComparer.Ordinal)))
+                    .ToList();
                 state = new DemoState(
                     DemoState.CurrentFormat, _day, _cost, _quota.GetValueOrDefault(_day, QuotaTotals.Zero),
-                    rejections.For(_day), [.. _pending], database.LastTouch, database.CheckedLogin);
+                    rejections.For(_day), [.. _pending], database.LastTouch, database.CheckedLogin, _lastFlush,
+                    CountersDirty() ? _countersDirtySince : null, earlier.Count == 0 ? null : earlier, database.WakesRecord);
             }
 
             await StateFile.WriteAsync(directory.Path, state);
@@ -268,7 +345,41 @@ public sealed partial class UsageLedger(
         }
     }
 
-    /// <summary>The counters' part of the 60 second save: only when a rejection or a quota total changed since the last write.</summary>
+    /// <summary>
+    /// Writes the state file, and records whether that worked: a failure pauses answers (<see cref="StateUnwritable"/>),
+    /// the next write that works resumes them. Returns whether it worked.
+    /// </summary>
+    public async Task<bool> TrySaveAsync()
+    {
+        try
+        {
+            await SaveAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!_stateUnwritable)
+            {
+                logger.LogError(ex, "Could not write the state file in {Dir}: answers are paused (state-unwritable) until a write works.",
+                    directory.Path);
+            }
+
+            _stateUnwritable = true;
+            return false;
+        }
+
+        if (_stateUnwritable)
+        {
+            _stateUnwritable = false;
+            logger.LogInformation("The state file can be written again; answers resume.");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The counters' part of the 60 second save: only when a rejection or a quota total changed since the last write, or
+    /// the last write failed (so answers resume as soon as the state file can be written).
+    /// </summary>
     public Task SaveCountersIfChangedAsync()
     {
         long counters;
@@ -277,7 +388,32 @@ public sealed partial class UsageLedger(
             counters = CountersVersion();
         }
 
-        return counters == Interlocked.Read(ref _savedCounters) ? Task.CompletedTask : SaveAsync();
+        return counters == Interlocked.Read(ref _savedCounters) && !_stateUnwritable ? Task.CompletedTask : (Task)TrySaveAsync();
+    }
+
+    /// <summary>
+    /// The minute check: while answers are paused for the database, one recovery check every 30 minutes; otherwise a
+    /// flush when <see cref="FlushDue"/>. Returns whether it reached for the database.
+    /// </summary>
+    public async Task<bool> FlushIfDueAsync(CancellationToken cancellationToken = default)
+    {
+        if (Mode == LedgerMode.ReadOnly)
+        {
+            return false;
+        }
+
+        if (database.Paused)
+        {
+            if (!RecoveryDue)
+            {
+                return false;
+            }
+
+            await TryRecoverAsync(cancellationToken);
+            return true;
+        }
+
+        return Mode == LedgerMode.Writable && FlushDue && await FlushAsync(cancellationToken);
     }
 
     /// <summary>
@@ -299,9 +435,11 @@ public sealed partial class UsageLedger(
             UsageFlush flush;
             long quotaVersion, rejectionVersion;
             DateOnly today;
+            DateTimeOffset startedAt;
             lock (_lock)
             {
                 Roll();
+                startedAt = time.GetUtcNow();
                 today = _day;
                 quotaVersion = _quotaVersion;
                 rejectionVersion = rejections.Version;
@@ -319,6 +457,12 @@ public sealed partial class UsageLedger(
                 return false;
             }
 
+            lock (_lock)
+            {
+                // An attempt counts, whether or not it reaches the database: the next one waits 30 minutes.
+                _lastFlush = startedAt;
+            }
+
             var wakesBefore = database.Wakes;
             await database.RunAsync((source, ct) => UsageStore.FlushAsync(source, flush, ct), cancellationToken);
             var woke = database.Wakes > wakesBefore;
@@ -329,6 +473,8 @@ public sealed partial class UsageLedger(
                 _pending.RemoveAll(r => flushed.Contains(r.Id));
                 _flushedQuota = quotaVersion;
                 _flushedRejections = rejectionVersion;
+                // Anything changed during the flush is newer than its start.
+                _countersDirtySince = CountersDirty() ? startedAt : null;
                 foreach (var day in _quota.Keys.Where(d => d < today).ToList())
                 {
                     _quota.Remove(day);
@@ -336,7 +482,7 @@ public sealed partial class UsageLedger(
             }
 
             rejections.ForgetBefore(today);
-            await SaveAsync();
+            await TrySaveAsync();
             LogFlushed(logger, flush.Rows.Count, flush.Quota.Count, flush.Rejections.Count, woke);
             return true;
         }
@@ -357,6 +503,11 @@ public sealed partial class UsageLedger(
             return;
         }
 
+        lock (_lock)
+        {
+            _lastFlush = time.GetUtcNow();
+        }
+
         try
         {
             if (Mode == LedgerMode.Unseeded)
@@ -370,7 +521,7 @@ public sealed partial class UsageLedger(
             }
 
             database.Resume();
-            await SaveAsync();
+            await TrySaveAsync();
             logger.LogInformation("The database is reachable again; answers resume.");
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
@@ -396,6 +547,21 @@ public sealed partial class UsageLedger(
     }
 
     private long CountersVersion() => _quotaVersion + rejections.Version;
+
+    // Under _lock. A quota or rejection change not in the database yet.
+    private bool CountersDirty() => _quotaVersion != _flushedQuota || rejections.Version != _flushedRejections;
+
+    // Under _lock. Rejections are counted elsewhere, so their first change since a flush is noticed here (within a minute).
+    private void NoteCounterChanges(DateTimeOffset now)
+    {
+        if (_countersDirtySince is null && CountersDirty())
+        {
+            _countersDirtySince = now;
+        }
+    }
+
+    // Under _lock.
+    private bool LastFlushLongAgo(DateTimeOffset now) => _lastFlush is not { } last || now - last >= FlushAfter;
 
     // A new UTC day: the spend starts again. Pending rows, and earlier days' quota totals not yet flushed, are kept.
     private void Roll()
@@ -432,17 +598,23 @@ public sealed class CapReservation(Action release)
 }
 
 /// <summary>
-/// The ledger's timers: the counters are saved at most every 60 seconds when they changed, and pending usage is flushed
-/// at most every 30 minutes, only when something is pending (at most 48 wakes a day). While answers are paused because
-/// the database couldn't be reached, the 30 minute tick tries to reach it instead. At shutdown, if a shutdown hook
-/// runs, the state file is written once more; nothing depends on it.
+/// The ledger's timers: the counters are saved at most every 60 seconds when they changed (or the last write failed),
+/// and every minute <see cref="UsageLedger.FlushIfDueAsync"/> flushes once the oldest unflushed item is 30 minutes old
+/// and the last flush was 30 minutes ago (at most 48 wakes a day). The minute tick matters because F1 unloads the app
+/// after 20 idle minutes, so a 30 minute timer would rarely fire; startup runs the same check. While answers are paused
+/// because the database couldn't be reached, the check tries to reach it every 30 minutes instead. At shutdown, if a
+/// shutdown hook runs, the state file is written once more; nothing depends on it.
 /// </summary>
-public sealed class UsageFlusher(UsageLedger ledger, DatabaseActivity database, TimeProvider time, ILogger<UsageFlusher> logger)
+public sealed class UsageFlusher(UsageLedger ledger, TimeProvider time, ILogger<UsageFlusher> logger)
     : BackgroundService
 {
     public static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(60);
 
-    public static readonly TimeSpan FlushEvery = TimeSpan.FromMinutes(30);
+    /// <summary>The shortest time between two flushes (<see cref="UsageLedger.FlushAfter"/>).</summary>
+    public static readonly TimeSpan FlushEvery = UsageLedger.FlushAfter;
+
+    /// <summary>How often the flush rule is checked.</summary>
+    public static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(1);
 
     // A host can be stopped twice (by its owner, and by Run returning): both wait for the one shutdown write.
     private readonly Lock _stopping = new();
@@ -451,17 +623,7 @@ public sealed class UsageFlusher(UsageLedger ledger, DatabaseActivity database, 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(
             Every(SaveEvery, ledger.SaveCountersIfChangedAsync, "save the counters", stoppingToken),
-            Every(FlushEvery, async () =>
-            {
-                if (database.Paused)
-                {
-                    await ledger.TryRecoverAsync(stoppingToken);
-                }
-                else
-                {
-                    await ledger.FlushAsync(stoppingToken);
-                }
-            }, "flush the usage", stoppingToken));
+            Every(CheckEvery, () => ledger.FlushIfDueAsync(stoppingToken), "flush the usage", stoppingToken));
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
