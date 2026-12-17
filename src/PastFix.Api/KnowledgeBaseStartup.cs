@@ -22,6 +22,9 @@ public static class KnowledgeBaseStartup
     /// </summary>
     public static readonly TimeSpan AbandonedAnswerAge = TimeSpan.FromMinutes(10);
 
+    /// <summary>Only for tests that deliberately serve as the owner. Never set in production or launchSettings.</summary>
+    public const string AllowPrivilegedLoginSetting = "Database:AllowPrivilegedLogin";
+
     private const string StartDatabase = "Start the local database with `docker compose up -d`";
 
     /// <summary>
@@ -112,6 +115,11 @@ public static class KnowledgeBaseStartup
                 app.Logger.LogInformation("Loaded {Count} clients from {DataRoot} into the {Where}.", clients.Count, dataRoot, where);
             }
 
+            if (!config.GetValue<bool>(AllowPrivilegedLoginSetting))
+            {
+                await RequireUnprivilegedLoginAsync(dataSource, target.Username, cancellationToken);
+            }
+
             // Answers whose process died leave 'started' rows; close the old ones (the tables exist by now).
             var now = app.Services.GetRequiredService<TimeProvider>().GetUtcNow();
             var swept = await UsageStore.CancelAbandonedAsync(dataSource, now - AbandonedAnswerAge, now, cancellationToken);
@@ -144,6 +152,29 @@ public static class KnowledgeBaseStartup
         {
             // Not an error from the server, so the server wasn't reached: refused, unknown host or timed out.
             throw new InvalidOperationException($"Could not reach the {where}. {StartDatabase}, or check ConnectionStrings:{Database.ConnectionStringName}.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Row-level security does not apply to a superuser, a BYPASSRLS role or a table's owner, so serving as one would
+    /// silently turn client isolation off in the database. One wrong connection string is all it takes.
+    /// </summary>
+    private static async Task RequireUnprivilegedLoginAsync(NpgsqlDataSource dataSource, string? username, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            select r.rolsuper or r.rolbypassrls,
+                   exists (select from pg_tables t where t.schemaname = 'public' and t.tableowner = current_user)
+            from pg_roles r where r.rolname = current_user
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken) && (reader.GetBoolean(0) || reader.GetBoolean(1)))
+        {
+            throw new InvalidOperationException(
+                $"ConnectionStrings:{Database.ConnectionStringName} connects as '{username}', which is a superuser, bypasses row-level "
+                + "security or owns the PastFix tables, so client isolation in the database would not apply. Serve as the app login "
+                + $"(pastfix_api) and keep the owner in ConnectionStrings:{Database.OwnerConnectionStringName}.");
         }
     }
 

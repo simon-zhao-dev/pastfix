@@ -42,6 +42,29 @@ public class StartupTests
     }
 
     [Fact]
+    public async Task Startup_refuses_a_superuser_or_owner_login()
+    {
+        await using var factory = new OwnerLoginFactory(allow: false);
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("row-level security", Messages(ex));
+        Assert.Contains("ConnectionStrings:PastFixOwner", Messages(ex));
+    }
+
+    [Fact]
+    public async Task Startup_allows_a_privileged_login_only_with_the_opt_in()
+    {
+        await using var factory = new OwnerLoginFactory(allow: true);
+        await factory.InitializeAsync();
+
+        using var response = await factory.CreateClient().GetAsync("/api/health");
+
+        Assert.True(response.IsSuccessStatusCode);
+    }
+
+    [Fact]
     public async Task Loading_at_startup_as_the_app_role_needs_the_owner_connection_string()
     {
         await using var factory = new NoOwnerFactory();
@@ -136,6 +159,20 @@ public class StartupTests
 
         public override async Task InitializeAsync() =>
             await CreateDatabaseAsync(migrate: false);
+    }
+
+    private sealed class OwnerLoginFactory(bool allow) : ApiFactory
+    {
+        protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+        {
+            [KnowledgeBaseStartup.AllowPrivilegedLoginSetting] = allow ? "true" : "false"
+        };
+
+        public override async Task InitializeAsync()
+        {
+            await base.InitializeAsync();
+            AppConnectionStringValue = ConnectionStringValue;
+        }
     }
 
     private sealed class NoOwnerFactory : ApiFactory
