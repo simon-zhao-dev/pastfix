@@ -4,9 +4,9 @@
 pick a client, ask a question in plain language, and get an answer with citations from that client's runbooks
 and past tickets.
 
-> Status: early. Milestone 1 (the backend) is done (`v0.1.0`); milestone 2 (the assistant: cited answers over SSE
-> and the Angular app) is built and its evaluation is published below. A public demo URL will be added in
-> milestone 3.
+> Status: milestones 1 (the backend) and 2 (the assistant: cited answers over SSE and the Angular app, with its
+> evaluation published below) are done (`v0.1.0` is milestone 1). Milestone 3 (the public demo on Azure's free
+> tiers, row-level security, limits and deploy) is built; the demo is at `<demo URL, after the first deploy>`.
 
 ## Based on msp-runbook-mcp
 
@@ -25,7 +25,125 @@ and now evolve independently.
 - [x] **Milestone 1: the backend.** .NET API over the core library, exact ticket lookup, Postgres + pgvector,
       OpenRouter embeddings, golden questions running against the API in CI.
 - [x] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
-- [ ] **Milestone 3: live on Azure.** Public demo with rate limits and cost tracking.
+- [ ] **Milestone 3: live on Azure.** Row-level security, rate limits, a daily cost cap, Turnstile on answers, an
+      admin usage page, and a public keyword-only demo on free tiers (App Service F1, Neon Free, Static Web Apps
+      Free) deployed from GitHub Actions. The demo URL is above once you have deployed your copy.
+
+## The public demo
+
+**`<demo URL, after the first deploy>`**. It is keyword-only (`Search:Mode=keyword`: no vectors are read and no
+embedding call is made), and it runs on free tiers only. Hybrid search stays in the code and works locally and in
+tests. Answers are guarded by Cloudflare Turnstile; search stays open. The sample clients are synthetic.
+
+```mermaid
+flowchart LR
+  user([Visitor's browser]) -->|HTTPS, static files| swa[Static Web App<br/>Free]
+  user -->|Turnstile widget| cf[(Cloudflare Turnstile<br/>Free)]
+  app -->|siteverify, no visitor IP| cf
+  user -->|HTTPS + CORS: /api/*| app[App Service web app<br/>F1 Free, Linux, .NET 10<br/>1 shared instance]
+  admin([You]) -->|MSAL sign-in| entra[(Microsoft Entra ID<br/>single tenant)]
+  admin -->|Bearer token: /api/admin/*| app
+  app -->|pooled endpoint, TLS<br/>role pastfix_api in pastfix_app, RLS| neon[(Neon Free<br/>Postgres 17 + pgvector<br/>aws-us-east-1)]
+  app -->|state file + snapshot| home[(/home on the app<br/>Azure Storage share, part of the 1 GB)]
+  app -->|chat only: keyword demo| or[(OpenRouter<br/>demo key, $5 limit)]
+  gh[GitHub Actions: deploy<br/>OIDC, environment production] -->|zip deploy, SWA deploy| app & swa
+  ghl[GitHub Actions: load, manual<br/>environment database + owner secret] -->|direct endpoint, owner role| neon
+  ghl -->|set PASTFIX_LOAD_ID, restart| app
+```
+
+### Every limit stops instead of billing
+
+| Service | Plan | When a limit is reached |
+| --- | --- | --- |
+| Static Web Apps (Angular app) | Free | The site isn't served |
+| App Service (the API) | F1 Free, Linux, .NET 10, deployed as code | The app is stopped and returns 403 until the quota resets at midnight UTC |
+| Neon (the database) | Free (Postgres 17 + pgvector) | Compute is suspended until the next month. Storage limit: writes fail |
+| OpenRouter | A demo-only key with a $5 credit limit, plus the app's $0.25 daily cap | Calls are refused |
+
+`infra/scripts/check-free-tiers.sh` lists every resource in the resource group with its SKU and fails if one isn't on a
+free tier; the deploy job runs it before every deployment. A $1 budget alert on the group is only a warning that
+something is billing. Cloudflare Turnstile is on the free plan, which has no traffic limits.
+
+What the free tiers cost in behaviour:
+
+- **App Service F1 has daily quotas: 60 CPU minutes and 165 MB of outbound data.** Measured locally (not on F1): an
+  answer costs about 8 ms of CPU, a keyword search 3.7 ms, and a startup 0.65 s. Even at a planning factor of 4 for
+  F1's shared core, CPU fits about 36,000 answers a day and bandwidth about 11,000; the model cap (about 2,500
+  answers a day) binds first in real use. Bandwidth is the easy one to exhaust on purpose (about 33,000 search
+  responses a day). So a **soft quota guard** stops answers and every search and lookup at 80% of either quota, with
+  a 503 problem response the app can read, until 00:00 UTC: the platform's own 403 has no CORS headers and looks like
+  a network failure to the browser. Health keeps answering. Measured on F1: `<measured CPU and outbound data per day,
+  after the first week>`.
+- **The app unloads after 20 idle minutes**, so the first request after a pause waits for a cold start; the app shows
+  a "waking up" state. Measured median cold start: `<cold start seconds, from measure-cold-start.sh>`.
+- **Neon Free has 100 CU-hours a month** (compute size times hours running; at a pinned 0.25 CU that is 400 hours
+  awake). Neon stays awake for 5 minutes after every query, so a database touched on every answer could use the month
+  up, and then it is suspended until the next month. So **neither answers nor startups wake Neon**, and health and
+  search never touch the database:
+  - a small state file under `/home` holds today's spend, the quota counters, the rejection counts and unsaved
+    usage rows. It is written atomically after every answer and before the answer's `done` event, and read at
+    startup, so a restart keeps the daily cap;
+  - usage rows go to Neon straight away only if it was touched in the last 4 minutes, otherwise in batches at most
+    every 30 minutes;
+  - startup reads the knowledge base from a snapshot on `/home`, keyed by the app setting `PASTFIX_LOAD_ID` that the
+    load workflow sets; it touches Neon only on the first start after a load, and once a week if nothing else did.
+  Worst case: about 31 CU-hours a month (plan estimate); measured: `<measured CU-hours, from the Neon console>`.
+- **Neon Free projects may be deleted after long inactivity.** Neon's regions page says Free projects inactive for
+  90 days or more are subject to deletion as of October 5, 2026, while its FAQ says Neon doesn't pause projects for
+  inactivity. They conflict, so this project treats it as a real risk (check Neon's current terms). The weekly `keepalive.yml` workflow calls `GET /api/clients`, which starts the app, and
+  the app touches Neon if it hasn't for 7 days. GitHub disables scheduled workflows after 60 days without
+  repository activity: re-enable it if that happens. The weekly call, plus the app's own touch after 7 days,
+  keeps the project active.
+
+### Limits on visitors
+
+Counts only, in memory, keyed by an HMAC of the caller's address (an IPv6 address masked to its /64) with a key made
+at process start; neither the address nor the key is stored or logged. Defaults (`Limits:*`): 10 answers per visitor
+per hour, 4 answers at once, 60 requests per minute and 600 per hour, 60 hybrid searches per hour (off in the
+demo). The quota guard and the Turnstile check come before the allowance, so they never spend it; an answer
+turned away after it (all slots busy, the daily cap, a failure before the stream starts) gives it back. The app also stops at the **$0.25 daily model cap**: today's
+spend plus a $0.0005 reserve for each running answer, so concurrent answers can't overshoot it. `/api/health` shows
+`answers`, `pausedUntil`, `pauseReason` and `challenge`.
+
+### Turnstile on answers
+
+`POST /api/clients/{clientId}/answers` needs a Cloudflare Turnstile token in the `X-Turnstile-Token` header when
+`Turnstile:Enabled` is true (it is in the demo, from launch; it is off locally, in CI and in tests, so none of them
+needs a Cloudflare key). The API checks it with Cloudflare's siteverify, sending the secret and the token, never the
+visitor's address, and refuses a token issued for another host. A missing or failed token is a 403 ("Check needed");
+if Cloudflare can't be reached, answers fail closed with a 503. A failed check spends none of the visitor's allowance.
+Search is not behind Turnstile.
+
+### Who can read the app settings
+
+The OpenRouter key (`OpenRouter__ApiKey`) and `pastfix_api`'s connection string (`ConnectionStrings__PastFix`) are
+App Service app settings, set by hand and never by Bicep or CI. App settings are encrypted at rest and visible to
+anyone who can manage the web app, and the deploy identity has **Website Contributor on the web app**. So a
+compromised workflow on `main` could read them. That is accepted: the OpenRouter key has a $5 credit limit,
+`pastfix_api` is bound by row-level security (it can write usage rows but no client content, and it can read a client only inside a
+transaction set to that client), and deploys only run from `main` in the protected `production` environment. The
+owner connection string is never on App Service: it is a secret of the GitHub environment `database` only, used by the
+manual Load workflow, which needs your approval each time. Key Vault would add audit logs and narrower read access,
+but it is a billable service, so it isn't used.
+
+### Row-level security
+
+Migration 003 enables row-level security on every table that holds a client's rows. The API serves as `pastfix_api`,
+a member of the group role `pastfix_app` (read the knowledge tables, write usage rows, no delete or truncate), and a
+client's rows are visible only inside a transaction that ran `set_config('pastfix.client_id', ..., true)`. The
+`where client_id = ...` filters stay: RLS is a second layer. The one exception is the client directory (ID, name,
+description). Data that isn't per client (the quota and rejection day totals, the admin reports) is reachable only
+through `security definer` functions. The owner role (migrations and `load`) bypasses RLS and is never the API's
+login: the API refuses to start as a privileged login (a superuser or one that bypasses RLS), even when it
+starts from the snapshot. The tests (`RowLevelSecurityTests`, `PgBouncerTests`) run against real Postgres, the second
+through a transaction pooler.
+
+### Admin page
+
+`/admin` in the Angular app signs in with Microsoft Entra ID (MSAL, one tenant) and reads `GET /api/admin/usage`, which
+validates the token and the `PastFix.Admin` role of one assigned user. It shows today's cost against the cap, the
+quota use, answers by status, p50 and p95 timings, the rejections by reason, the Neon wake count, the database size
+and "IDs removed", per day and per client. It holds counts only. Without `Admin:TenantId` the routes aren't mapped.
 
 ## Hybrid settings for milestone 1
 
@@ -286,8 +404,11 @@ so they never touch your local `pastfix` database. The core and assistant tests 
 chat model: they use a scripted one, and the end-to-end test runs the real API against it
 (`tests/PastFix.E2EHost`).
 
-**Contributing and CI:** CI has three jobs, all without secrets: `build-and-test` (.NET build and tests), `web` (lint,
-unit tests, build) and `e2e` (Playwright). Merge milestone branches with a **merge commit** (no squash, no rebase):
+**Contributing and CI:** CI has four jobs that need no secret: `build-and-test` (.NET build and tests), `web` (lint,
+unit tests, build), `infra` (Bicep build and lint with no warnings, ShellCheck on `infra/scripts`) and `e2e`
+(Playwright, then `npm run test:csp`, which checks the production build against its Content-Security-Policy). A
+fifth, `deploy`, runs only on a push to `main` once `DEPLOY_ENABLED` is set, in the protected `production`
+environment (see "Deploy your own copy"). Merge milestone branches with a **merge commit** (no squash, no rebase):
 the pre-registration commits (`31d9ea6`, `64ddb24`) must stay in the history of `main`, and
 `Preregistration_commit_is_in_this_history` fails if they don't.
 
@@ -295,7 +416,7 @@ the pre-registration commits (`31d9ea6`, `64ddb24`) must stay in the history of 
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/health` | `status`, `clients`, `searchMode` (the default, `keyword` or `hybrid`), `embeddingModel` (null in keyword mode), `searchModes` (the modes this server serves) and `answers` (false when no chat key is set) |
+| `GET /api/health` | `status`, `clients`, `searchMode` (the default, `keyword` or `hybrid`), `embeddingModel` (null in keyword mode), `searchModes` (the modes this server serves) and `answers` (false when no chat key is set or answers are paused), `pausedUntil` and `pauseReason` (`daily-cap`, `daily-quota`, `update-pending` or `database-paused`; null when not paused) and `challenge` (true when answers need a Turnstile token). Never touches the database |
 | `GET /api/clients` | Client IDs and names |
 | `GET /api/clients/{clientId}/runbooks/search?q=&max=` | Ranked runbook sections for one client |
 | `GET /api/clients/{clientId}/runbooks/{runbookId}?section=` | Full text of a runbook or one section |
@@ -315,7 +436,7 @@ can't reach the embedding service. Hybrid search never falls back to keywords on
 a 400 or 503 problem response, nothing reconnects (and pays for a second answer) by itself, the question stays out of
 URLs and logs, and `AbortController.abort()` cancels. It returns `200 text/event-stream`, or a problem response before
 the stream starts: `400` for an unknown client, a missing or too long question (over 1,000 characters) or a bad
-`mode`; `503` when hybrid embeddings are unavailable or answers are off (no chat key). Each event has an `event:`
+`mode`; `503` when hybrid embeddings are unavailable, answers are off (no chat key) or paused (the daily cap, the quota guard, an update pending, the database unreachable at startup, or the bot check unreachable; `Retry-After` when the end is known), `403` when the Turnstile check is needed (header `X-Turnstile-Token`), and `429` over the visitor's limits. Each event has an `event:`
 name and one line of JSON that also carries `type`:
 
 | Event | When | Data |
@@ -331,7 +452,7 @@ A stream ends with exactly one `done` or one `error`. Citations are `[DC-1042]` 
 `[runbook-id#section]` for a runbook section. The server removes any citation that is not one of the sources it
 sent, and counts it in `droppedCitations`, so the app never shows one; `[NO_ANSWER]` is removed too, and `refused` is
 set. Another client's ticket ID written in prose is replaced with "(ID removed)" and counted in `removedIds`. Each question stands alone (no chat history). Every answer writes one row to `answer_usage` with counts,
-cost and timings only, never the question or the answer. The model is set by `OpenRouter:ChatModel`; the OpenAPI
+cost and timings only, never the question or the answer (the row is kept in the state file and written to the database in batches). The model is set by `OpenRouter:ChatModel`; the OpenAPI
 contract is committed at `web/openapi/pastfix-api.json`.
 
 ### Search mode
@@ -347,8 +468,63 @@ Search__Mode=hybrid dotnet run --project src/PastFix.Api   # needs the key in us
 
 **Client isolation is the core rule.** Every route is scoped to one client, and the client guard runs before any
 search, so a request can never see another client's data. In the database, every key starts with the client ID, child
-rows can't point at another client's data, and every query filters on the client. Row-level security in Postgres is
-planned for milestone 3, with the Azure deployment.
+rows can't point at another client's data, and every query filters on the client. Row-level security in Postgres is a
+second layer (see "Row-level security" above).
+
+## Deploy your own copy
+
+The pieces: a Neon project, two Entra app registrations (for the admin page), the Azure resources from `infra/` with
+`azd`, a few app settings, and optionally the GitHub workflows. Nothing here is created by CI: **CI never
+provisions**. Every Azure resource must pass `infra/scripts/check-free-tiers.sh`.
+
+1. **Neon.** Create a Free project in `aws-us-east-1` (Neon's Azure regions are closed to new projects), Postgres 17,
+   database `pastfix`, compute pinned to 0.25 CU (fixed, or autoscaling with min and max 0.25). Create the login role
+   `pastfix_api` with a password (the load grants it `pastfix_app`). You need two strings: the **direct** endpoint with
+   the owner role (for the load; session locks don't work through PgBouncer) and the **pooled** endpoint with
+   `pastfix_api` (for the app).
+2. **Entra.** `infra/scripts/entra-admin-apps.sh <azd environment name>` creates (or updates) the "PastFix API" and
+   "PastFix Admin SPA" registrations, assigns you the `PastFix.Admin` role, and prints the values for `azd env set`
+   and the GitHub variables. It needs `az login`, creates no secret and changes nothing in Azure. Run it again after
+   `azd provision`, when the static web app's host name is known.
+3. **Azure.** `azd env new <name>`, set `AZURE_LOCATION`, `ALERT_EMAIL` and the admin values (`ADMIN_TENANT_ID`, `ADMIN_API_CLIENT_ID`, `ADMIN_OBJECT_ID`), then `azd up`
+   (`azd provision`, then `azd deploy`). Bicep creates the F1 plan and web app (HTTPS only, FTPS off, TLS 1.2,
+   health check `/api/health`, 25 MB of file logs for 3 days), the Free Static Web App, a $1 budget alert, and a
+   user-assigned deploy identity with federated credentials for the GitHub environments `production` and `database`
+   (Website Contributor on the web app, a custom role on the static web app that can only read it and get its
+   deployment token, so a compromised workflow can't change its SKU, and Reader on the resource group).
+   `preprovision.sh` records whether the web app exists, so a re-provision merges its settings with the ones you
+   set by hand instead of wiping them. `write-web-config.sh` writes the app's `config.json` and the Static Web Apps
+   headers (a CSP naming the API host).
+4. **Cloudflare Turnstile.** Add a widget (free) for the static web app's host name. The **secret key** is the app
+   setting in the next step; the **site key** is not secret and goes to the web app as the GitHub variable `TURNSTILE_SITE_KEY`
+   (or `azd env set`), where `write-web-config.sh` puts it in `config.json`.
+5. **App settings** (by hand, never in Bicep or CI):
+
+   ```bash
+   az webapp config appsettings set -g <resource group> -n <web app> --settings \
+     "OpenRouter__ApiKey=<a demo-only key with a 5 dollar credit limit>" \
+     "ConnectionStrings__PastFix=<pastfix_api, pooled endpoint>" \
+     "Turnstile__SecretKey=<Turnstile secret key>"
+   ```
+
+   Bicep sets the rest (`Search__Mode=keyword`, `Database__Pooler=true`, `State__Path=/home/pastfix`, the limits,
+   CORS, the `Admin__*` and `Turnstile__*` settings).
+6. **Load the data.** Locally: `dotnet run --project src/PastFix.Cli -- load --ConnectionString "<owner, direct>" --app-login pastfix_api`,
+   then set `PASTFIX_LOAD_ID` and `PASTFIX_SCHEMA_VERSION` from its last line. Or, in GitHub, the manual **Load**
+   workflow does both.
+7. **GitHub (optional).** Create the environments `production` (deployment branch `main`) and `database` (required
+   reviewer, deployment branch `main`, secret `NEON_OWNER_CONNECTION_STRING`: the direct owner string). Set the
+   repository variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
+   `ADMIN_TENANT_ID`, `ADMIN_SPA_CLIENT_ID`, `ADMIN_API_CLIENT_ID`, `TURNSTILE_SITE_KEY`, `API_BASE_URL` (for
+   `keepalive.yml`) and, last, `DEPLOY_ENABLED=true`; optionally `COLD_START_SECONDS`. Then a push to `main` runs the
+   **deploy** job: after every other job passes, it logs in with OIDC (no secret), runs `check-free-tiers.sh`,
+   zip-deploys the API, records the commit in `PASTFIX_DEPLOYED_SHA`, deploys the web app and smoke-tests the API
+   (`smoke-azure.sh`, which asks no real question). It warns when `src/PastFix.Storage/Sql` or `data` changed since
+   the last deploy, which needs the Load workflow.
+
+Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
+`cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API) and
+`smoke-azure.sh`.
 
 ## Commands
 
@@ -384,7 +560,8 @@ The OpenRouter key is needed for `embed`, for hybrid search, for answers and for
 dotnet user-secrets --project src/PastFix.Api set "OpenRouter:ApiKey" "<your key>"
 ```
 
-In production it comes from an environment variable (`OpenRouter__ApiKey`) or Azure Key Vault. CI never needs it.
+In the demo it is an App Service app setting (see "Who can read the app settings"); elsewhere, an environment
+variable (`OpenRouter__ApiKey`). CI never needs it.
 
 ## License
 
