@@ -14,15 +14,15 @@ builder.Services.AddProblemDetails();
 // The OpenAPI document is the contract the Angular app generates its types from (web/openapi/pastfix-api.json).
 builder.Services.AddPastFixOpenApi();
 
-var allowedOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
-builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.WithOrigins(allowedOrigins).WithHeaders("Content-Type").WithMethods("GET", "POST")));
+// Forwarded headers, request size limits, CORS and the visitor key.
+builder.AddHosting();
 
 var app = builder.Build();
 
 // Before the first request, so a database or data problem stops startup instead of failing requests.
 await KnowledgeBaseStartup.InitializeAsync(app);
 
+app.UseHosting();
 app.UseMiddleware<ErrorMapping>();
 app.UseCors();
 
