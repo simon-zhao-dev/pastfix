@@ -145,6 +145,61 @@ public class RateLimitTests
     }
 
     [Fact]
+    public async Task Busy_rejection_does_not_use_the_allowance()
+    {
+        var chat = new ScriptedChatClient(Text("Working on it "), WaitForCancel());
+        await using var factory = await StartAsync(new() { ["Limits:ConcurrentAnswers"] = "1", ["Limits:AnswersPerHour"] = "2" }, chat);
+        var http = factory.CreateClient();
+
+        using var running = await AskAsync(http, "10.0.0.1");
+        Assert.Equal(HttpStatusCode.OK, running.StatusCode);
+
+        // Five busy answers from one visitor: with an allowance of 2 they would be limited, not busy, if they cost one.
+        for (var i = 0; i < 5; i++)
+        {
+            using var busy = await AskAsync(http, "10.0.0.2");
+            Assert.Equal("urn:pastfix:problem:busy", await TypeAsync(busy));
+        }
+
+        running.Dispose();
+        Assert.True(await Eventually(async () =>
+        {
+            using var again = await AskAsync(http, "10.0.0.2");
+            return again.StatusCode == HttpStatusCode.OK;
+        }));
+        Assert.Equal(0, factory.Services.GetRequiredService<RejectionCounter>().Today("answer-limit"));
+    }
+
+    [Fact]
+    public async Task Answer_that_fails_before_streaming_does_not_use_the_allowance()
+    {
+        await using var factory = new LimitFactory(
+            new() { ["Limits:AnswersPerHour"] = "1", ["Limits:ConcurrentAnswers"] = "1", ["Proxy:TrustForwardedHeaders"] = "true" },
+            hybrid: true, embedder: new FailingEmbedder()) { ScriptedChat = QuickChat() };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        for (var i = 0; i < 3; i++)
+        {
+            using var failed = await AskAsync(http, "1.1.1.1", mode: "hybrid");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        }
+
+        // The allowance (1) and the only slot (1) are both still there.
+        using var ok = await AskAsync(http, "1.1.1.1", mode: "keyword");
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        await SseReader.ReadAllAsync(ok);
+        Assert.Equal(0, factory.Services.GetRequiredService<RejectionCounter>().Today("answer-limit"));
+        Assert.Equal(0, factory.Services.GetRequiredService<RejectionCounter>().Today("busy"));
+    }
+
+    private sealed class FailingEmbedder : IQueryEmbedder
+    {
+        public Task<float[]> EmbedQueryAsync(string text, CancellationToken cancellationToken) =>
+            throw new PastFix.Core.SearchUnavailableException("The embedding service is down.");
+    }
+
+    [Fact]
     public async Task Keyword_search_works_when_answers_are_limited()
     {
         await using var factory = await StartAsync(new() { ["Limits:AnswersPerHour"] = "1" });
@@ -288,7 +343,7 @@ public class RateLimitTests
         return false;
     }
 
-    private sealed class LimitFactory(Dictionary<string, string?> settings, bool hybrid) : ApiFactory
+    private sealed class LimitFactory(Dictionary<string, string?> settings, bool hybrid, IQueryEmbedder? embedder = null) : ApiFactory
     {
         protected override IReadOnlyDictionary<string, string?> Settings => hybrid
             ? new Dictionary<string, string?>(settings)
@@ -298,8 +353,8 @@ public class RateLimitTests
             }
             : settings;
 
-        protected override PastFix.Core.Search.IQueryEmbedder? QueryEmbedder => hybrid
-            ? new StoredQueryEmbedder(QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, HybridModel)).ToList())
+        protected override IQueryEmbedder? QueryEmbedder => hybrid
+            ? embedder ?? new StoredQueryEmbedder(QuestionFiles.All.Select(path => QuestionFiles.LoadEmbeddings(path, HybridModel)).ToList())
             : null;
     }
 }

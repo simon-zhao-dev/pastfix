@@ -64,9 +64,10 @@ public sealed class VisitorWindows(TimeProvider time, params (int Limit, TimeSpa
     private readonly TimeSpan _longest = rules.Max(r => r.Window);
     private long _lastSweep;
 
-    /// <summary>Records a hit, or says how long until there would be room.</summary>
-    public bool TryHit(string key, out TimeSpan retryAfter)
+    /// <summary>Records a hit, or says how long until there would be room. <paramref name="stamp"/> identifies the hit for <see cref="Refund"/>.</summary>
+    public bool TryHit(string key, out TimeSpan retryAfter, out long stamp)
     {
+        stamp = 0;
         var now = time.GetTimestamp();
         lock (_lock)
         {
@@ -92,7 +93,22 @@ public sealed class VisitorWindows(TimeProvider time, params (int Limit, TimeSpa
             }
 
             queue.Enqueue(now);
+            stamp = now;
             return true;
+        }
+    }
+
+    /// <summary>Takes back one recorded hit (the visitor was turned away for another reason, or the answer never started).</summary>
+    public void Refund(string key, long stamp)
+    {
+        lock (_lock)
+        {
+            if (_hits.TryGetValue(key, out var queue) && queue.Contains(stamp))
+            {
+                var kept = queue.ToList();
+                kept.Remove(stamp);
+                _hits[key] = new Queue<long>(kept);
+            }
         }
     }
 
@@ -124,7 +140,10 @@ public sealed class VisitorWindows(TimeProvider time, params (int Limit, TimeSpa
     }
 }
 
-/// <summary>The four limits of the public demo, plus the problem responses for them.</summary>
+/// <summary>
+/// The four limits of the public demo, plus the problem responses for them. They run inside the handlers, not in the
+/// built-in rate limiter middleware, so they come after validation and the client guard and bad requests don't count.
+/// </summary>
 public sealed class RateLimits
 {
     private readonly VisitorWindows _answers;
@@ -148,9 +167,22 @@ public sealed class RateLimits
 
     public RejectionCounter Rejections { get; }
 
-    /// <summary>The answer allowance of this request's visitor: null when it is used, else the 429.</summary>
-    public IResult? HitAnswerLimit(HttpContext http) =>
-        Hit(_answers, http, RejectionReasons.AnswerLimit, "Too many answers: the limit is per visitor and per hour.");
+    /// <summary>
+    /// Uses one of this request's visitor's hourly answers: null when it was used (then <paramref name="allowance"/>
+    /// can give it back), else the 429.
+    /// </summary>
+    public IResult? HitAnswerLimit(HttpContext http, out AnswerAllowance? allowance)
+    {
+        var key = Visitors.For(http);
+        if (_answers.TryHit(key, out var retryAfter, out var stamp))
+        {
+            allowance = new AnswerAllowance(() => _answers.Refund(key, stamp));
+            return null;
+        }
+
+        allowance = null;
+        return Reject(http, RejectionReasons.AnswerLimit, "Too many answers: the limit is per visitor and per hour.", RetrySeconds(retryAfter));
+    }
 
     public IResult? HitHybridLimit(HttpContext http) =>
         Hit(_hybrid, http, RejectionReasons.HybridLimit, "Too many hybrid searches: the limit is per visitor and per hour.");
@@ -177,13 +209,15 @@ public sealed class RateLimits
 
     private IResult? Hit(VisitorWindows windows, HttpContext http, string reason, string detail)
     {
-        if (windows.TryHit(Visitors.For(http), out var retryAfter))
+        if (windows.TryHit(Visitors.For(http), out var retryAfter, out _))
         {
             return null;
         }
 
-        return Reject(http, reason, detail, Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)));
+        return Reject(http, reason, detail, RetrySeconds(retryAfter));
     }
+
+    private static int RetrySeconds(TimeSpan retryAfter) => Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
 
     private IResult Reject(HttpContext http, string reason, string detail, int retryAfterSeconds)
     {
@@ -193,6 +227,14 @@ public sealed class RateLimits
             type: RejectionReasons.TypeUri(reason), title: "Too many requests", detail: detail,
             statusCode: StatusCodes.Status429TooManyRequests);
     }
+}
+
+/// <summary>One used hourly answer. Refunding twice is harmless.</summary>
+public sealed class AnswerAllowance(Action refund)
+{
+    private Action? _refund = refund;
+
+    public void Refund() => Interlocked.Exchange(ref _refund, null)?.Invoke();
 }
 
 /// <summary>One of the concurrent answer slots; releasing twice is harmless.</summary>

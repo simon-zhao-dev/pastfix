@@ -103,13 +103,16 @@ public static class AnswerEndpoints
 
             // 3. The visitor's hourly allowance, then a free answer slot. Only requests that passed every check above
             // use them. (The quota guard, the Turnstile token and the daily model cap slot in around these.)
-            if (limits.HitAnswerLimit(http) is { } limited)
+            if (limits.HitAnswerLimit(http, out var allowance) is { } limited)
             {
                 return limited;
             }
 
+            // Turned away or failed before the stream starts: the visitor gets the answer back. A later check (the
+            // daily cap) does the same with allowance.Refund().
             if (limits.TryEnterAnswer(http, out var busy) is not { } slot)
             {
+                allowance!.Refund();
                 return busy!;
             }
 
@@ -123,7 +126,16 @@ public static class AnswerEndpoints
             // 4 and 5. Retrieval and the usage row.
             var answers = http.RequestServices.GetRequiredService<AnswerService>();
             var mode = (requested ?? modes.Default).ToString().ToLowerInvariant();
-            var prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
+            PreparedAnswer prepared;
+            try
+            {
+                prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
+            }
+            catch
+            {
+                allowance!.Refund();
+                throw;
+            }
 
             // If the browser leaves before the stream runs, the stream's own cleanup never happens; this does it.
             http.Response.OnCompleted(() => answers.AbandonAsync(prepared));
