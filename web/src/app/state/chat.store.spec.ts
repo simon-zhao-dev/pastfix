@@ -18,6 +18,7 @@ function sse(...events: object[]): string {
 }
 
 const notePause = vi.fn();
+const clearPause = vi.fn();
 
 function setup(mode: SearchMode = 'keyword') {
   TestBed.configureTestingModule({
@@ -25,7 +26,7 @@ function setup(mode: SearchMode = 'keyword') {
       provideHttpClient(),
       ChatStore,
       { provide: SessionStore, useValue: { searchMode: () => mode } },
-      { provide: ApiStatusStore, useValue: { notePause } },
+      { provide: ApiStatusStore, useValue: { notePause, clearPause, searchPaused: () => false } },
     ],
   });
   const store = TestBed.inject(ChatStore);
@@ -157,9 +158,6 @@ describe('ChatStore', () => {
   });
 
   describe('limited answers', () => {
-    const runbookHit = { runbookId: 'outlook', title: 'Outlook sync', section: 'Quick checks', excerpt: 'x', path: 'p', score: 1 };
-    const ticketHit = { ticketId: 'DC-1042', title: 'Mailbox stuck', opened: 'd', category: 'c', description: 'd', resolution: 'r', score: 1 };
-
     function limited(type: string, status: number, detail: string, retryAfter?: string) {
       const calls: string[] = [];
       fetchSpy.mockImplementation((url: unknown) => {
@@ -173,43 +171,33 @@ describe('ChatStore', () => {
             }),
           );
         }
-        return Promise.resolve(Response.json(href.includes('/runbooks/') ? [runbookHit] : [ticketHit]));
+        return Promise.reject(new Error('nothing else is fetched here'));
       });
       return calls;
     }
 
-    async function settle(store: ChatStore) {
-      for (let i = 0; i < 50 && store.current()?.fallback?.status !== 'done'; i++) {
-        await new Promise((r) => setTimeout(r));
-      }
-    }
-
     beforeEach(() => notePause.mockClear());
 
-    it('answer 429 shows the detail and keyword results', async () => {
+    it('answer 429 shows the detail and asks for keyword results', async () => {
       const detail = '10 answers an hour per visitor. You can ask again in about 23 minutes.';
       const calls = limited('urn:pastfix:problem:answer-limit', 429, detail, '1380');
       const store = setup();
       await store.ask('How do I fix Outlook sync?');
-      await settle(store);
 
-      expect(store.current()).toMatchObject({ status: 'error', errorMessage: detail });
-      expect(store.current()?.fallback?.status).toBe('done');
-      expect(store.current()?.fallback?.sources.map((s) => s.id)).toEqual(['outlook#Quick checks', 'DC-1042']);
-      expect(calls.filter((c) => c.includes('/search'))).toEqual([
-        '/api/clients/dental-clinic/runbooks/search?q=How%20do%20I%20fix%20Outlook%20sync%3F&max=3&mode=keyword',
-        '/api/clients/dental-clinic/tickets/search?q=How%20do%20I%20fix%20Outlook%20sync%3F&max=3&mode=keyword',
-      ]);
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: detail, searchInstead: true });
+      expect(calls).toHaveLength(1); // the results are loaded by SearchFallback, not here
       expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:answer-limit', 1380);
     });
 
-    it('daily-cap 503 shows the detail and keyword results', async () => {
+    it('daily-cap 503 shows the detail and asks for keyword results', async () => {
       limited('urn:pastfix:problem:daily-cap', 503, "The demo has used today's budget.", '3600');
       const store = setup();
       await store.ask('q');
-      await settle(store);
-      expect(store.current()).toMatchObject({ status: 'error', errorMessage: "The demo has used today's budget." });
-      expect(store.current()?.fallback?.sources).toHaveLength(2);
+      expect(store.current()).toMatchObject({
+        status: 'error',
+        errorMessage: "The demo has used today's budget.",
+        searchInstead: true,
+      });
       expect(notePause).toHaveBeenCalledWith('urn:pastfix:problem:daily-cap', 3600);
     });
 
@@ -219,7 +207,7 @@ describe('ChatStore', () => {
         const store = setup();
         await store.ask('q');
         expect(store.current()).toMatchObject({ status: 'error', errorMessage: `detail ${type}` });
-        expect(store.current()?.fallback).toBeFalsy();
+        expect(store.current()?.searchInstead).toBeFalsy();
         expect(calls).toHaveLength(1);
         TestBed.resetTestingModule();
       }

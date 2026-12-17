@@ -1,6 +1,5 @@
 import { DestroyRef, inject, Injectable, computed, signal } from '@angular/core';
-import type { RunbookHit, SearchMode, SourceRef, TicketHit, UsageEvent } from '../api/api-client';
-import { apiUrl } from '../api/api-url';
+import type { SearchMode, SourceRef, UsageEvent } from '../api/api-client';
 import { AnswerStreamError, readAnswer } from '../answers/answer-stream';
 import { ApiStatusStore } from './api-status.store';
 import { SessionStore } from './session.store';
@@ -9,13 +8,6 @@ import { SessionStore } from './session.store';
 const SEARCH_INSTEAD = new Set(
   ['answer-limit', 'daily-cap', 'hybrid-limit', 'database-paused', 'update-pending'].map((t) => `urn:pastfix:problem:${t}`),
 );
-const FALLBACK_RESULTS = 3;
-
-/** Keyword results shown under a turn whose answer was limited. */
-export interface Fallback {
-  status: 'loading' | 'done' | 'error';
-  sources: SourceRef[];
-}
 
 export type TurnStatus = 'streaming' | 'done' | 'refused' | 'error' | 'cancelled';
 
@@ -34,7 +26,8 @@ export interface Turn {
   truncated: boolean;
   /** What to show when status is `error`. */
   errorMessage: string | null;
-  fallback?: Fallback | null;
+  /** Show keyword results for this question under the error (the answer was limited, search still works). */
+  searchInstead?: boolean;
 }
 
 /**
@@ -95,7 +88,6 @@ export class ChatStore {
         dropped: 0,
         truncated: false,
         errorMessage: null,
-        fallback: null,
       },
     ]);
     this.openSource.set(null);
@@ -119,6 +111,7 @@ export class ChatStore {
             this.patch(id, { usage: event });
             break;
           case 'done':
+            this.status.clearPause();
             this.patch(id, {
               status: event.refused ? 'refused' : 'done',
               dropped: event.droppedCitations,
@@ -134,8 +127,8 @@ export class ChatStore {
       if (!controller.signal.aborted) {
         if (error instanceof AnswerStreamError) {
           this.status.notePause(error.problemType, error.retryAfter ?? null);
-          if (error.problemType && SEARCH_INSTEAD.has(error.problemType)) {
-            void this.searchInstead(id, clientId, text);
+          if (error.problemType && SEARCH_INSTEAD.has(error.problemType) && !this.status.searchPaused()) {
+            this.patch(id, { searchInstead: true });
           }
         }
         this.patch(id, {
@@ -150,40 +143,6 @@ export class ChatStore {
       if (this.controller === controller) {
         this.controller = null;
       }
-    }
-  }
-
-  /** Loads the top keyword results for a question whose answer was refused, so the turn still helps. */
-  private async searchInstead(id: number, clientId: string, question: string): Promise<void> {
-    this.patch(id, { fallback: { status: 'loading', sources: [] } });
-    const query = `?q=${encodeURIComponent(question)}&max=${FALLBACK_RESULTS}&mode=keyword`;
-    const get = async <T>(url: string): Promise<T[]> => {
-      const response = await fetch(url + query);
-      if (!response.ok) {
-        throw new Error(String(response.status));
-      }
-      return (await response.json()) as T[];
-    };
-    try {
-      const [runbooks, tickets] = await Promise.all([
-        get<RunbookHit>(apiUrl('/api/clients/{clientId}/runbooks/search', { clientId })),
-        get<TicketHit>(apiUrl('/api/clients/{clientId}/tickets/search', { clientId })),
-      ]);
-      const sources: SourceRef[] = [
-        ...runbooks.map((r) => ({
-          id: `${r.runbookId}#${r.section}`,
-          kind: 'runbook' as const,
-          title: r.title,
-          section: r.section,
-          runbookId: r.runbookId,
-        })),
-        ...tickets.map((t) => ({ id: t.ticketId, kind: 'ticket' as const, title: t.title, ticketId: t.ticketId })),
-      ];
-      if (this.clientId() === clientId) {
-        this.patch(id, { fallback: { status: 'done', sources } });
-      }
-    } catch {
-      this.patch(id, { fallback: { status: 'error', sources: [] } });
     }
   }
 

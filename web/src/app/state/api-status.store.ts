@@ -8,6 +8,7 @@ export const WAKING_AFTER_MS = 1500;
 export const UNREACHABLE_AFTER_MS = 90_000;
 export const RETRY_MS = 3000;
 const SLOW_RETRY_MS = 30_000;
+const RECHECK_MS = 60_000;
 
 /** `checking` until the first answer is slow, `waking` after 1.5 s, `unreachable` after 90 s, `failed` on a problem response. */
 export type ApiState = 'checking' | 'ok' | 'waking' | 'unreachable' | 'failed';
@@ -39,17 +40,23 @@ export class ApiStatusStore {
   private readonly reported = signal<Pause | null>(null);
   readonly coldStartSeconds = runtimeConfig().coldStartSeconds;
 
+  /** Ticks when a pause's end time passes, so `pause` re-evaluates. */
+  private readonly now = signal(Date.now());
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The pause in force: from health or a problem response, and gone once its end time has passed. */
   readonly pause = computed<Pause | null>(() => {
     const health = this.health();
     const reason = health?.pauseReason;
-    if (reason && REASONS.includes(reason)) {
-      return { reason: reason as PauseReason, until: health.pausedUntil ? new Date(health.pausedUntil) : null };
-    }
-    return this.reported();
+    const fromHealth: Pause | null =
+      reason && REASONS.includes(reason)
+        ? { reason: reason as PauseReason, until: health.pausedUntil ? new Date(health.pausedUntil) : null }
+        : null;
+    const now = this.now();
+    return [fromHealth, this.reported()].find((p) => p && (p.until === null || p.until.getTime() > now)) ?? null;
   });
-  /** Keyword search, lookups and answers are all off. */
+  /** Keyword search, lookups and answers are all off: no request other than health is made. */
   readonly searchPaused = computed(() => this.pause()?.reason === 'daily-quota');
-  readonly answersPaused = computed(() => this.pause() !== null);
   /** The client list may be requested: the API answered, even if only with a problem. */
   readonly ready = computed(() => this.state() === 'ok' || this.state() === 'failed');
 
@@ -58,7 +65,10 @@ export class ApiStatusStore {
     this.after(WAKING_AFTER_MS, () => this.state() === 'checking' && this.state.set('waking'));
     this.after(UNREACHABLE_AFTER_MS, () => !this.done && this.state.set('unreachable'));
     this.check(startedAt);
-    inject(DestroyRef).onDestroy(() => this.timers.forEach(clearTimeout));
+    inject(DestroyRef).onDestroy(() => {
+      this.timers.forEach(clearTimeout);
+      clearTimeout(this.pauseTimer);
+    });
   }
 
   /** Records a pause learned from a problem response (its `type` and `Retry-After` seconds), if it is one. */
@@ -67,7 +77,48 @@ export class ApiStatusStore {
     if (reason && REASONS.includes(reason)) {
       const until = retryAfterSeconds === null ? null : new Date(Date.now() + retryAfterSeconds * 1000);
       this.reported.set({ reason: reason as PauseReason, until });
+      this.watchPause();
     }
+  }
+
+  /** An answer got through, so a pause learned from an earlier problem is over. */
+  clearPause(): void {
+    this.reported.set(null);
+  }
+
+  /**
+   * A pause with an end time is dropped when it passes; one without (an update, say) is re-checked against health
+   * every minute, and a pause learned from a problem response goes once health no longer reports one.
+   */
+  private watchPause(): void {
+    clearTimeout(this.pauseTimer);
+    const pause = this.pause();
+    if (!pause) {
+      return;
+    }
+    this.now.set(Date.now());
+    const wait = pause.until ? Math.min(Math.max(pause.until.getTime() - Date.now(), 0) + 50, 2 ** 31 - 1) : RECHECK_MS;
+    this.pauseTimer = setTimeout(() => {
+      this.now.set(Date.now());
+      if (pause.until) {
+        this.watchPause();
+      } else {
+        this.recheck();
+      }
+    }, wait);
+  }
+
+  private recheck(): void {
+    this.http.get<HealthResponse>(apiUrl('/api/health')).subscribe({
+      next: (health) => {
+        this.health.set(health);
+        if (this.reported()?.until === null) {
+          this.reported.set(null);
+        }
+        this.watchPause();
+      },
+      error: () => this.watchPause(),
+    });
   }
 
   private check(startedAt: number): void {
@@ -76,6 +127,7 @@ export class ApiStatusStore {
         this.done = true;
         this.health.set(health);
         this.state.set('ok');
+        this.watchPause();
       },
       error: (error: unknown) => {
         const response = error instanceof HttpErrorResponse ? error : null;

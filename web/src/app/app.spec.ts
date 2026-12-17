@@ -99,7 +99,7 @@ describe('App states', () => {
     expect(page.box().disabled).toBe(true);
     expect(fetchSpy).toHaveBeenCalledTimes(1); // the answer only: no keyword search while resting
     expect(page.el.querySelector('.turn')?.textContent).toContain('Resting.');
-    expect(page.el.querySelector('.instead')).toBeNull();
+    expect(page.el.querySelector('app-search-fallback')).toBeNull();
   });
 
   it('unreachable after 90 s explains the free-tier stop and the UTC reset', async () => {

@@ -3,7 +3,7 @@
 <app-search-mode-toggle />
 
 @for (turn of chat.turns(); track turn.id) {
-  <app-answer-view [turn]="turn" [clientName]="name()" (cite)="open($event)" />
+  <app-answer-view [turn]="turn" [clientName]="name()" [clientId]="clientId()" (cite)="open($event)" />
 }
 
 <div class="visually-hidden" aria-live="polite" role="status">{{ announcement() }}</div>

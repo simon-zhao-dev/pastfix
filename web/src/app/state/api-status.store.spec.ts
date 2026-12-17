@@ -95,7 +95,7 @@ describe('ApiStatusStore', () => {
     http.expectOne('/api/health').flush({ ...healthy, pausedUntil: '2026-12-18T00:00:00Z', pauseReason: 'daily-cap' });
     expect(store.pause()).toEqual({ reason: 'daily-cap', until: new Date('2026-12-18T00:00:00Z') });
     expect(store.searchPaused()).toBe(false);
-    expect(store.answersPaused()).toBe(true);
+    expect(store.pause()).not.toBeNull();
   });
 
   it('a daily-quota problem pauses search too', () => {
@@ -105,5 +105,43 @@ describe('ApiStatusStore', () => {
     expect(store.pause()).toBeNull();
     store.notePause('urn:pastfix:problem:daily-quota', 3600);
     expect(store.searchPaused()).toBe(true);
+  });
+
+  it('pause clears when pausedUntil passes', async () => {
+    vi.setSystemTime(new Date('2026-12-17T23:00:00Z'));
+    const { store, http } = setup();
+    http.expectOne('/api/health').flush({ ...healthy, pausedUntil: '2026-12-18T00:00:00Z', pauseReason: 'daily-cap' });
+    expect(store.pause()?.reason).toBe('daily-cap');
+    await vi.advanceTimersByTimeAsync(59 * 60_000);
+    expect(store.pause()?.reason).toBe('daily-cap');
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(store.pause()).toBeNull();
+
+    store.notePause('urn:pastfix:problem:daily-quota', 600);
+    expect(store.searchPaused()).toBe(true);
+    await vi.advanceTimersByTimeAsync(601_000);
+    expect(store.searchPaused()).toBe(false);
+  });
+
+  it('reported pause without a time clears after health says ok', async () => {
+    const { store, http } = setup();
+    http.expectOne('/api/health').flush(healthy);
+    store.notePause('urn:pastfix:problem:update-pending', null);
+    expect(store.pause()?.reason).toBe('update-pending');
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    http.expectOne('/api/health').flush({ ...healthy, pausedUntil: null, pauseReason: 'update-pending' });
+    expect(store.pause()).not.toBeNull(); // health still says so: keep checking
+    await vi.advanceTimersByTimeAsync(60_000);
+    http.expectOne('/api/health').flush(healthy);
+    expect(store.pause()).toBeNull();
+  });
+
+  it('an answer that gets through clears a reported pause', () => {
+    const { store, http } = setup();
+    http.expectOne('/api/health').flush(healthy);
+    store.notePause('urn:pastfix:problem:daily-cap', null);
+    store.clearPause();
+    expect(store.pause()).toBeNull();
   });
 });

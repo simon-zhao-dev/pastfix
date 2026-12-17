@@ -18,7 +18,7 @@ const MODES: readonly SearchMode[] = ['keyword', 'hybrid'];
 export class SessionStore {
   readonly status = inject(ApiStatusStore);
   /** Requested once the API has answered health, so a cold start doesn't fail it. */
-  readonly clients = httpResource<ClientInfo[]>(() => (this.status.ready() ? apiUrl('/api/clients') : undefined));
+  readonly clients = httpResource<ClientInfo[]>(() => (this.status.ready() && !this.status.searchPaused() ? apiUrl('/api/clients') : undefined));
   /** The health `ApiStatusStore` fetched, shaped like a resource. */
   readonly health = {
     hasValue: () => this.status.health() !== null,
@@ -29,7 +29,7 @@ export class SessionStore {
     if (this.clients.hasValue()) {
       return this.clients.value();
     }
-    return this.clients.error() || this.status.state() === 'failed' ? readStoredClients() : null;
+    return this.clients.error() || this.status.state() === 'failed' || this.status.searchPaused() ? readStoredClients() : null;
   });
 
   private readonly stored = signal<SearchMode | null>(readStoredMode());

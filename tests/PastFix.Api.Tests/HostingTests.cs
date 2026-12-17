@@ -180,6 +180,18 @@ public class HostingTests
         Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
     }
 
+    [Fact]
+    public async Task Cors_exposes_retry_after()
+    {
+        await using var factory = new HostingFactory(new() { ["Cors:Origins:0"] = "https://app.example" });
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+
+        var response = await WithOrigin(http, "https://app.example");
+
+        Assert.Equal("Retry-After", Single(response, "Access-Control-Expose-Headers"));
+    }
+
     private static async Task<HttpResponseMessage> WithOrigin(HttpClient http, string origin)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");

@@ -47,6 +47,7 @@ public static class HostingSetup
             policy.WithOrigins(origins)
                 .WithHeaders("Content-Type", "Authorization")
                 .WithMethods("GET", "POST")
+                .WithExposedHeaders("Retry-After")
                 .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));
     }
 
