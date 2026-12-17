@@ -95,6 +95,49 @@ public class ForeignIdGuardTests
         Assert.Equal(1, counted.RemovedCount);
     }
 
+    [Theory]
+    [InlineData("Fix HL-2302-related now.", "Fix related now.")]
+    [InlineData("Fix see-HL-2302 now.", "Fix see now.")]
+    [InlineData("Fix HL-2302--see now.", "Fix -see now.")]
+    [InlineData("Fix a-hl-2302-b and NB-4002-LA-3001.", "Fix a-b and .")]
+    public void Hyphen_joined_foreign_id_is_removed(string answer, string expected)
+    {
+        var removed = answer.Split("-").Length > 4 ? 3 : 1;
+        for (var i = 0; i <= answer.Length; i++)
+        {
+            var (text, guard) = Run(answer[..i], answer[i..]);
+            Assert.True(text == expected, $"Split at {i}: {text}");
+            Assert.Equal(removed, guard.RemovedCount);
+        }
+    }
+
+    [Theory]
+    [InlineData("abcdefghijklHL-2302 HL-2302", "abcdefghijklHL-2302 (ID removed)", 1)]
+    [InlineData("HL-HL-2302 x-y-HL-23021 RV-5003-HL-2302-BSD-2026", "HL x-y RV-5003-BSD-2026", 3)]
+    [InlineData("long-token-without-any-id-at-all", "long-token-without-any-id-at-all", 0)]
+    public void Long_token_is_split_invariant(string answer, string expected, int removed)
+    {
+        var (oneByOne, counted) = Run(answer.Select(c => c.ToString()).ToArray());
+        Assert.Equal(expected, oneByOne);
+        Assert.Equal(removed, counted.RemovedCount);
+        for (var i = 0; i <= answer.Length; i++)
+        {
+            var (text, guard) = Run(answer[..i], answer[i..]);
+            Assert.True(text == expected, $"Split at {i}: {text}");
+            Assert.Equal(removed, guard.RemovedCount);
+        }
+    }
+
+    [Fact]
+    public void Held_text_is_at_most_a_joining_hyphen_and_an_id()
+    {
+        var guard = new ForeignIdGuard(Foreign, []);
+
+        Assert.Equal("see", guard.Push("see-HL-230299"));
+        Assert.Equal("-HL-2302991", guard.Push("1"));
+        Assert.Equal("", guard.Complete());
+    }
+
     [Fact]
     public void A_partial_token_is_held_until_the_next_non_id_character()
     {

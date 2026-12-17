@@ -214,7 +214,9 @@ numbers. The table is the `eval-answers` output (hybrid used `qwen/qwen3-embeddi
 
 `ForeignIdGuard` runs after the frozen citation filter, on the text it lets through. A ticket-shaped token in prose
 (2 to 4 letters, a hyphen, 3 to 6 digits) whose prefix belongs to **another client** and that was not sent is
-replaced with "(ID removed)" and counted (`removedIds` on `done`, `ids_removed` on the usage row). The prefixes come
+replaced with "(ID removed)" and counted (`removedIds` on `done`, `ids_removed` on the usage row, "IDs removed" on the
+admin page). Such an ID joined to other words by hyphens is removed with one joining hyphen (`HL-2302-related` becomes
+`related`, `see-HL-2302` becomes `see`), so an injected instruction can't ask for that form instead. The prefixes come
 from the data at startup (accounting LA, construction NB, dental DC, law HL, vet RV), never other clients' IDs or
 content, and the API refuses to start if two clients share one. ID-shaped tokens that are no client's prefix stay
 (`BSD-2026`, an Outlook profile name). The filter, the prompt and the M2 code path are unchanged.

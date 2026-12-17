@@ -125,6 +125,7 @@ public class AdminEndpointTests : IDisposable
         Assert.Equal(1, today.GetProperty("failed").GetInt64());
         Assert.Equal(1, today.GetProperty("cancelled").GetInt64());
         Assert.Equal(0, today.GetProperty("running").GetInt32());
+        Assert.Equal(3, today.GetProperty("idsRemoved").GetInt64());
         Assert.Equal(3_600_000, today.GetProperty("cpuLimitMs").GetInt64());
         Assert.Equal(165_000_000, today.GetProperty("bytesLimit").GetInt64());
         Assert.Equal(0.8, today.GetProperty("guardFraction").GetDouble());
@@ -139,6 +140,7 @@ public class AdminEndpointTests : IDisposable
         Assert.Equal(2500, todayRow.GetProperty("totalP50Ms").GetDouble());
         Assert.Equal(1, todayRow.GetProperty("hybridAnswers").GetInt64());
         Assert.Equal(4, todayRow.GetProperty("keywordAnswers").GetInt64());
+        Assert.Equal(3, todayRow.GetProperty("idsRemoved").GetInt64());
 
         var yesterday = days[^2];
         Assert.Equal(0, yesterday.GetProperty("answers").GetInt64());
@@ -146,10 +148,12 @@ public class AdminEndpointTests : IDisposable
         Assert.Equal(5000, yesterday.GetProperty("cpuMs").GetInt64());
         Assert.Equal(1000, yesterday.GetProperty("bytesOut").GetInt64());
         Assert.Equal(3, yesterday.GetProperty("rejected").GetInt32());
+        Assert.Equal(0, yesterday.GetProperty("idsRemoved").GetInt64());
 
         var older = days[^3];
         Assert.Equal(1, older.GetProperty("answered").GetInt64());
         Assert.Equal(0.001m, older.GetProperty("costUsd").GetDecimal());
+        Assert.Equal(3, older.GetProperty("idsRemoved").GetInt64());
 
         var clients = json.GetProperty("clients").EnumerateArray().ToDictionary(c => c.GetProperty("clientId").GetString()!);
         Assert.Equal(["accounting-firm", "dental-clinic"], clients.Keys.Order());
@@ -160,14 +164,17 @@ public class AdminEndpointTests : IDisposable
         Assert.Equal(1, dental.GetProperty("refused").GetInt64());
         Assert.Equal(1, dental.GetProperty("failed").GetInt64());
         Assert.Equal(0.0041m, dental.GetProperty("costUsd").GetDecimal());
+        Assert.Equal(5, dental.GetProperty("idsRemoved").GetInt64());
         var accounting = clients["accounting-firm"];
         Assert.Equal(2, accounting.GetProperty("answers").GetInt64());
+        Assert.Equal(1, accounting.GetProperty("idsRemoved").GetInt64());
     }
 
     [Fact]
     public async Task Todays_figures_include_what_is_not_flushed_yet()
     {
-        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        var chat = new ScriptedChatClient(
+            Text("Recreate the Outlook profile [DC-1042], as in HL-2302."), Usage(1000, 20, 0.0002m), Finish("stop"));
         await using var factory = await StartAsync(chat: chat);
         var http = factory.CreateClient();
         var ledger = factory.Services.GetRequiredService<UsageLedger>();
@@ -185,7 +192,10 @@ public class AdminEndpointTests : IDisposable
         Assert.Equal(0.0002m, today.GetProperty("costUsd").GetDecimal());
         Assert.Equal(1, today.GetProperty("answers").GetInt64());
         Assert.Equal(1, today.GetProperty("pendingRows").GetInt32());
-        Assert.Contains(json.GetProperty("clients").EnumerateArray(), c => c.GetProperty("clientId").GetString() == "dental-clinic");
+        Assert.Equal(1, today.GetProperty("idsRemoved").GetInt64());
+        Assert.Equal(1, json.GetProperty("days").EnumerateArray().Last().GetProperty("idsRemoved").GetInt64());
+        var dental = Assert.Single(json.GetProperty("clients").EnumerateArray(), c => c.GetProperty("clientId").GetString() == "dental-clinic");
+        Assert.Equal(1, dental.GetProperty("idsRemoved").GetInt64());
     }
 
     [Fact]
@@ -286,18 +296,18 @@ public class AdminEndpointTests : IDisposable
     {
         var noon = UsageLedgerTests.Noon();
         AnswerUsageRecord Row(string client, string mode, string status, decimal cost, bool refused, int? first, int? total,
-            DateTimeOffset at, string? error = null) =>
+            DateTimeOffset at, string? error = null, int? idsRemoved = 0) =>
             new(Guid.NewGuid(), client, at, mode, "mistralai/mistral-small-3.2-24b-instruct", 8, !refused, at.AddSeconds(3), status,
-                null, null, 100, 10, cost, "openrouter", refused, false, 1, 0, first, total, error);
+                null, null, 100, 10, cost, "openrouter", refused, false, 1, 0, first, total, error, idsRemoved);
 
         return new UsageFlush(
         [
-            Row("dental-clinic", "keyword", "completed", 0.0020m, false, 500, 2000, noon),
-            Row("accounting-firm", "hybrid", "completed", 0.0030m, false, 400, 3000, noon.AddMinutes(1)),
+            Row("dental-clinic", "keyword", "completed", 0.0020m, false, 500, 2000, noon, idsRemoved: 2),
+            Row("accounting-firm", "hybrid", "completed", 0.0030m, false, 400, 3000, noon.AddMinutes(1), idsRemoved: 1),
             Row("dental-clinic", "keyword", "completed", 0.0001m, true, null, null, noon.AddMinutes(2)),
             Row("dental-clinic", "keyword", "failed", 0.0010m, false, null, null, noon.AddMinutes(3), "model-unavailable"),
-            Row("accounting-firm", "keyword", "cancelled", 0m, false, null, null, noon.AddMinutes(4)),
-            Row("dental-clinic", "keyword", "completed", 0.0010m, false, 300, 1000, noon.AddDays(-2)),
+            Row("accounting-firm", "keyword", "cancelled", 0m, false, null, null, noon.AddMinutes(4), idsRemoved: null),
+            Row("dental-clinic", "keyword", "completed", 0.0010m, false, 300, 1000, noon.AddDays(-2), idsRemoved: 3),
         ],
         [new QuotaDay(DateOnly.FromDateTime(noon.UtcDateTime).AddDays(-1), 5000, 1000)],
         [new RejectionDay(DateOnly.FromDateTime(noon.UtcDateTime).AddDays(-1), "busy", 3)]);

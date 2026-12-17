@@ -47,6 +47,8 @@
           <dd>{{ u.today.answers }} (completed {{ u.today.answered }}, refused {{ u.today.refused }}, failed {{ u.today.failed }}, cancelled {{ u.today.cancelled }}, abandoned {{ u.today.abandoned }})</dd>
           <dt>Running now</dt>
           <dd>{{ u.today.running }}</dd>
+          <dt>IDs removed</dt>
+          <dd>{{ u.today.idsRemoved }}</dd>
           <dt>Usage rows pending</dt>
           <dd>{{ u.today.pendingRows }}</dd>
           <dt>Rejections</dt>
@@ -83,6 +85,7 @@
                 <th scope="col">Sent</th>
                 <th scope="col">Keyword / hybrid</th>
                 <th scope="col">Rejected</th>
+                <th scope="col">IDs removed</th>
               </tr>
             </thead>
             <tbody>
@@ -102,9 +105,10 @@
                   <td>{{ quota(d.bytesOut, u.today.bytesLimit) }}</td>
                   <td>{{ d.keywordAnswers }} / {{ d.hybridAnswers }}</td>
                   <td>{{ d.rejected }}</td>
+                  <td>{{ d.idsRemoved }}</td>
                 </tr>
               } @empty {
-                <tr><td colspan="14">No answers in this period.</td></tr>
+                <tr><td colspan="15">No answers in this period.</td></tr>
               }
             </tbody>
           </table>
@@ -123,6 +127,7 @@
                 <th scope="col">Failed</th>
                 <th scope="col">Cost</th>
                 <th scope="col">Cost per answer</th>
+                <th scope="col">IDs removed</th>
               </tr>
             </thead>
             <tbody>
@@ -135,9 +140,10 @@
                   <td>{{ c.failed }}</td>
                   <td>{{ money(c.costUsd) }}</td>
                   <td>{{ money(c.costPerAnswer) }}</td>
+                  <td>{{ c.idsRemoved }}</td>
                 </tr>
               } @empty {
-                <tr><td colspan="7">No clients in this period.</td></tr>
+                <tr><td colspan="8">No clients in this period.</td></tr>
               }
             </tbody>
           </table>

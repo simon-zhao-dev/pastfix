@@ -39,16 +39,17 @@ const usage: AdminUsage = {
     day: '2026-12-17', costUsd: 0.031, capUsd: 0.25, cpuMs: 1_800_000, cpuLimitMs: 3_600_000,
     bytesOut: 82_575_360, bytesLimit: 165 * 1024 * 1024, guardFraction: 0.8, answers: 5, answered: 3, refused: 1,
     failed: 1, cancelled: 0, abandoned: 0, running: 0, pendingRows: 2, rejections: [{ reason: 'rate-limit', count: 4 }],
-    neonWakes: 2, databaseBytes: 20 * 1024 * 1024,
+    neonWakes: 2, databaseBytes: 20 * 1024 * 1024, idsRemoved: 1,
   },
   days: [
     {
       day: '2026-12-16', answers: 10, answered: 8, refused: 1, failed: 1, cancelled: 0, abandoned: 0, costUsd: 0.08,
       costPerAnswer: 0.01, firstTokenP50Ms: 900, firstTokenP95Ms: 2100, totalP50Ms: 4000, totalP95Ms: 9000,
       cpuMs: 360_000, bytesOut: 1_000, keywordAnswers: 7, hybridAnswers: 3, rejected: 6,
+      idsRemoved: 2,
     },
   ],
-  clients: [{ clientId: 'dental-clinic', answers: 15, answered: 11, refused: 2, failed: 2, costUsd: 0.111, costPerAnswer: 0.0101 }],
+  clients: [{ clientId: 'dental-clinic', answers: 15, answered: 11, refused: 2, failed: 2, costUsd: 0.111, costPerAnswer: 0.0101, idsRemoved: 3 }],
 };
 
 async function setup(who: string | null, admin: unknown = ADMIN) {
@@ -126,12 +127,13 @@ describe('admin page', () => {
     expect(text).toContain('Model cost: $0.031 of $0.25, 12%');
     expect(text).toContain('rate-limit: 4');
     expect(text).toContain('Neon wakes2');
+    expect(text).toContain('IDs removed1');
     const [days, clients] = Array.from(el.querySelectorAll('table'));
     const cells = (t: Element) => Array.from(t.querySelectorAll('tbody tr:first-child > *')).map((c) => c.textContent!.trim());
     expect(cells(days)).toEqual([
-      '2026-12-16', '10', '8', '1', '1', '0', '$0.0800', '$0.0100', '900 ms / 2100 ms', '4000 ms / 9000 ms', '10%', '0%', '7 / 3', '6',
+      '2026-12-16', '10', '8', '1', '1', '0', '$0.0800', '$0.0100', '900 ms / 2100 ms', '4000 ms / 9000 ms', '10%', '0%', '7 / 3', '6', '2',
     ]);
-    expect(cells(clients)).toEqual(['dental-clinic', '15', '11', '2', '2', '$0.1110', '$0.0101']);
+    expect(cells(clients)).toEqual(['dental-clinic', '15', '11', '2', '2', '$0.1110', '$0.0101', '3']);
   });
 
   it('quota meters show the 80% line', async () => {

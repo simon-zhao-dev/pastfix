@@ -524,7 +524,8 @@
           "refused",
           "failed",
           "costUsd",
-          "costPerAnswer"
+          "costPerAnswer",
+          "idsRemoved"
         ],
         "type": "object",
         "properties": {
@@ -557,6 +558,10 @@
               "number"
             ],
             "format": "double"
+          },
+          "idsRemoved": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -579,7 +584,8 @@
           "bytesOut",
           "keywordAnswers",
           "hybridAnswers",
-          "rejected"
+          "rejected",
+          "idsRemoved"
         ],
         "type": "object",
         "properties": {
@@ -669,6 +675,10 @@
           "rejected": {
             "type": "integer",
             "format": "int32"
+          },
+          "idsRemoved": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -737,7 +747,8 @@
           "pendingRows",
           "rejections",
           "neonWakes",
-          "databaseBytes"
+          "databaseBytes",
+          "idsRemoved"
         ],
         "type": "object",
         "properties": {
@@ -816,6 +827,10 @@
             "format": "int32"
           },
           "databaseBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "idsRemoved": {
             "type": "integer",
             "format": "int64"
           }

@@ -20,11 +20,14 @@ public sealed record AnswerUsageEnd(
     decimal? CostUsd, string? CostSource, bool? Refused, bool? Truncated, int? CitationsValid, int? CitationsDropped,
     int? FirstTokenMs, int? TotalMs, string? ErrorCode, int? IdsRemoved = null);
 
-/// <summary>One row of usage_report: one UTC day, client and search mode. Times are in milliseconds, over completed answers.</summary>
+/// <summary>
+/// One row of usage_report: one UTC day, client and search mode. Times are in milliseconds, over completed answers.
+/// <paramref name="IdsRemoved"/> sums other clients' ticket IDs removed from answer prose (migration 007).
+/// </summary>
 public sealed record UsageReportRow(
     DateOnly Day, string ClientId, string SearchMode, long Answers, long Answered, long Refused, long Failed, long Cancelled,
     long Abandoned, long Running, decimal CostUsd, long? InputTokens, long? OutputTokens, double? FirstTokenP50Ms,
-    double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms);
+    double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms, long IdsRemoved);
 
 /// <summary>One UTC day's percentiles over every client's and mode's completed answers, in milliseconds.</summary>
 public sealed record TimeReportRow(DateOnly Day, double? FirstTokenP50Ms, double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms);
@@ -263,7 +266,7 @@ public static class UsageStore
                 reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7), reader.GetInt64(8),
                 reader.GetInt64(9), reader.GetDecimal(10), Nullable<long>(reader, 11), Nullable<long>(reader, 12),
                 Nullable<double>(reader, 13), Nullable<double>(reader, 14), Nullable<double>(reader, 15),
-                Nullable<double>(reader, 16)));
+                Nullable<double>(reader, 16), reader.GetInt64(17)));
         }
 
         return rows;

@@ -8,21 +8,24 @@ namespace PastFix.Api;
 /// <summary>One kind of request turned away, and how many.</summary>
 public sealed record AdminRejection(string Reason, int Count);
 
-/// <summary>Today (UTC), with the figures the API holds in memory and has not flushed yet.</summary>
+/// <summary>
+/// Today (UTC), with the figures the API holds in memory and has not flushed yet. <paramref name="IdsRemoved"/> counts
+/// other clients' ticket IDs removed from answer prose (the same in <see cref="AdminDay"/> and <see cref="AdminClient"/>).
+/// </summary>
 public sealed record AdminToday(
     DateOnly Day, decimal CostUsd, decimal CapUsd, long CpuMs, long CpuLimitMs, long BytesOut, long BytesLimit, double GuardFraction,
     long Answers, long Answered, long Refused, long Failed, long Cancelled, long Abandoned, int Running, int PendingRows,
-    IReadOnlyList<AdminRejection> Rejections, int NeonWakes, long DatabaseBytes);
+    IReadOnlyList<AdminRejection> Rejections, int NeonWakes, long DatabaseBytes, long IdsRemoved);
 
 /// <summary>One UTC day. The times are over completed answers in the database (rows not flushed yet are in the counts, not here).</summary>
 public sealed record AdminDay(
     DateOnly Day, long Answers, long Answered, long Refused, long Failed, long Cancelled, long Abandoned, decimal CostUsd,
     decimal? CostPerAnswer, double? FirstTokenP50Ms, double? FirstTokenP95Ms, double? TotalP50Ms, double? TotalP95Ms,
-    long CpuMs, long BytesOut, long KeywordAnswers, long HybridAnswers, int Rejected);
+    long CpuMs, long BytesOut, long KeywordAnswers, long HybridAnswers, int Rejected, long IdsRemoved);
 
 /// <summary>One client over the period.</summary>
 public sealed record AdminClient(
-    string ClientId, long Answers, long Answered, long Refused, long Failed, decimal CostUsd, decimal? CostPerAnswer);
+    string ClientId, long Answers, long Answered, long Refused, long Failed, decimal CostUsd, decimal? CostPerAnswer, long IdsRemoved);
 
 public sealed record AdminUsageResponse(AdminToday Today, IReadOnlyList<AdminDay> Days, IReadOnlyList<AdminClient> Clients);
 
@@ -148,7 +151,7 @@ public static class AdminReports
 {
     private sealed class Totals
     {
-        public long Answers, Answered, Refused, Failed, Cancelled, Abandoned, Keyword, Hybrid;
+        public long Answers, Answered, Refused, Failed, Cancelled, Abandoned, Keyword, Hybrid, IdsRemoved;
         public decimal Cost;
 
         public void Add(UsageReportRow row)
@@ -160,6 +163,7 @@ public static class AdminReports
             Cancelled += row.Cancelled;
             Abandoned += row.Abandoned;
             Cost += row.CostUsd;
+            IdsRemoved += row.IdsRemoved;
             if (row.SearchMode == "hybrid") Hybrid += row.Answers; else Keyword += row.Answers;
         }
 
@@ -173,6 +177,7 @@ public static class AdminReports
             Cancelled += row.Status == "cancelled" && row.ErrorCode != "abandoned" ? 1 : 0;
             Abandoned += row.ErrorCode == "abandoned" ? 1 : 0;
             Cost += row.CostUsd ?? 0;
+            IdsRemoved += row.IdsRemoved ?? 0;
             if (row.SearchMode == "hybrid") Hybrid++; else Keyword++;
         }
     }
@@ -232,12 +237,12 @@ public static class AdminReports
             days.Add(new AdminDay(
                 day, t.Answers, t.Answered, t.Refused, t.Failed, t.Cancelled, t.Abandoned, t.Cost, PerAnswer(t.Cost, t.Answered),
                 time?.FirstTokenP50Ms, time?.FirstTokenP95Ms, time?.TotalP50Ms, time?.TotalP95Ms, cpu, bytes, t.Keyword, t.Hybrid,
-                rejected.GetValueOrDefault(day)?.Values.Sum() ?? 0));
+                rejected.GetValueOrDefault(day)?.Values.Sum() ?? 0, t.IdsRemoved));
         }
 
         var clients = byClient.OrderBy(c => c.Key, StringComparer.Ordinal)
             .Select(c => new AdminClient(c.Key, c.Value.Answers, c.Value.Answered, c.Value.Refused, c.Value.Failed, c.Value.Cost,
-                PerAnswer(c.Value.Cost, c.Value.Answered)))
+                PerAnswer(c.Value.Cost, c.Value.Answered), c.Value.IdsRemoved))
             .ToList();
 
         var d = byDay.GetValueOrDefault(today) ?? new Totals();
@@ -245,7 +250,7 @@ public static class AdminReports
             today, spentToday, capUsd, quota[today].CpuMs, limits.CpuSecondsPerDay * 1000L, quota[today].BytesOut, limits.BytesOutPerDay,
             QuotaGuard.Fraction, d.Answers, d.Answered, d.Refused, d.Failed, d.Cancelled, d.Abandoned, running, pending.Count,
             [.. todayReasons.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => new AdminRejection(r.Key, r.Value))],
-            wakes, report.DatabaseBytes);
+            wakes, report.DatabaseBytes, d.IdsRemoved);
         return new AdminUsageResponse(todayFigures, days, clients);
     }
 
