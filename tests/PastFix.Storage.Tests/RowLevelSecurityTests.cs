@@ -15,10 +15,7 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
 {
     private static readonly DateTimeOffset Noon = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
 
-    // Every table with a client_id column. The client directory (clients) is the one table readable without one.
-    private static readonly string[] ClientTables = ["runbooks", "runbook_sections", "tickets", "embedding_sets", "embeddings", "answer_usage"];
-
-    private static readonly string[] KnowledgeTables = ["clients", "runbooks", "runbook_sections", "tickets", "embedding_sets", "embeddings"];
+    private static readonly string[] ClientTables = RlsAssertions.ClientTables;
 
     public static TheoryData<string> Models() => new(EmbeddingModels.Measured.Select(m => m.Slug));
 
@@ -63,49 +60,12 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
     }
 
     [Fact]
-    public async Task Without_a_client_set_every_client_table_returns_no_rows()
-    {
-        await InsertUsageAsOwner("dental-clinic");
-
-        foreach (var table in ClientTables)
-        {
-            Assert.True(await OwnerCount(table, clientId: null) > 0, $"{table} has no rows to hide");
-
-            await using var connection = await db.AppDataSource.OpenConnectionAsync();
-            Assert.Equal(0L, await connection.ExecuteScalarAsync<long>($"select count(*) from {table}"));
-
-            await using var transaction = await connection.BeginTransactionAsync();
-            await connection.ExecuteAsync("select set_config('pastfix.client_id', '', true)", transaction: transaction);
-            Assert.Equal(0L, await connection.ExecuteScalarAsync<long>($"select count(*) from {table}", transaction: transaction));
-        }
-
-        // The stated exception: the client directory that GET /api/clients serves.
-        await using var directory = await db.AppDataSource.OpenConnectionAsync();
-        Assert.Equal(5L, await directory.ExecuteScalarAsync<long>("select count(*) from clients"));
-    }
+    public Task Without_a_client_set_every_client_table_returns_no_rows() =>
+        RlsAssertions.WithoutAClientEveryClientTableIsEmptyAsync(db.DataSource, db.AppDataSource);
 
     [Fact]
-    public async Task With_a_client_set_only_that_clients_rows_are_visible()
-    {
-        await InsertUsageAsOwner("dental-clinic");
-        await InsertUsageAsOwner("law-office");
-        var clients = await OwnerClientIds();
-        Assert.Equal(5, clients.Count);
-
-        foreach (var clientId in clients)
-        {
-            await using var connection = await db.AppDataSource.OpenConnectionAsync();
-            await using var transaction = await Database.BeginClientTransactionAsync(connection, clientId);
-            foreach (var table in ClientTables)
-            {
-                // No where clause: the policy alone narrows the table to exactly this client's rows.
-                var visible = await connection.ExecuteScalarAsync<long>($"select count(*) from {table}", transaction: transaction);
-                Assert.Equal(await OwnerCount(table, clientId), visible);
-            }
-
-            Assert.True(await connection.ExecuteScalarAsync<long>("select count(*) from tickets", transaction: transaction) > 0);
-        }
-    }
+    public Task With_a_client_set_only_that_clients_rows_are_visible() =>
+        RlsAssertions.WithAClientOnlyThatClientsRowsAreVisibleAsync(db.DataSource, db.AppDataSource);
 
     [Fact]
     public async Task The_client_setting_does_not_outlive_its_transaction()
@@ -134,33 +94,7 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
     }
 
     [Fact]
-    public async Task App_role_cannot_write_knowledge_tables()
-    {
-        foreach (var table in KnowledgeTables)
-        {
-            var key = table == "clients" ? "id" : "client_id";
-            foreach (var sql in new[]
-                     {
-                         $"insert into {table} default values", $"update {table} set {key} = {key}", $"delete from {table}",
-                         $"truncate {table} cascade",
-                     })
-            {
-                await AssertRefused(sql);
-            }
-        }
-
-        // Usage rows are written, never deleted.
-        await AssertRefused("delete from answer_usage");
-        await AssertRefused("truncate answer_usage");
-
-        async Task AssertRefused(string sql)
-        {
-            await using var connection = await db.AppDataSource.OpenConnectionAsync();
-            await using var transaction = await Database.BeginClientTransactionAsync(connection, "dental-clinic");
-            var error = await Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync(sql, transaction: transaction));
-            Assert.True(error.SqlState == PostgresErrorCodes.InsufficientPrivilege, $"{sql}: {error.SqlState} {error.MessageText}");
-        }
-    }
+    public Task App_role_cannot_write_knowledge_tables() => RlsAssertions.AppRoleCannotWriteAsync(db.AppDataSource);
 
     [Fact]
     public async Task Usage_insert_for_another_client_is_refused()
@@ -353,26 +287,10 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
         await Assert.ThrowsAsync<InvalidOperationException>(() => DataLoader.EnsureAppLoginAsync(db.DataSource, "no_such_login"));
     }
 
-    private static AnswerUsageStart Start(string clientId, DateTimeOffset? at = null) =>
-        new(Guid.NewGuid(), clientId, at ?? Noon, "hybrid", "mistralai/mistral-small-3.2-24b-instruct", 8, true);
+    private static AnswerUsageStart Start(string clientId, DateTimeOffset? at = null) => RlsAssertions.Start(clientId, at ?? Noon);
 
     private static AnswerUsageEnd End(decimal cost) =>
         new(Noon.AddSeconds(3), "completed", "DeepInfra", "gen-abc", 1200, 85, cost, "openrouter", false, false, 2, 1, 640, 2900, null);
-
-    private async Task InsertUsageAsOwner(string clientId) => await UsageStore.StartAsync(db.DataSource, Start(clientId));
-
-    private async Task<long> OwnerCount(string table, string? clientId)
-    {
-        await using var connection = await db.DataSource.OpenConnectionAsync();
-        return await connection.ExecuteScalarAsync<long>(
-            $"select count(*) from {table} where @clientId::text is null or client_id = @clientId", new { clientId });
-    }
-
-    private async Task<List<string>> OwnerClientIds()
-    {
-        await using var connection = await db.DataSource.OpenConnectionAsync();
-        return (await connection.QueryAsync<string>("select id from clients order by position")).AsList();
-    }
 
     /// <summary>An empty, migrated database of its own, so usage totals see only the test's rows.</summary>
     private sealed class UsageDatabase(NpgsqlDataSource owner, NpgsqlDataSource app) : IAsyncDisposable

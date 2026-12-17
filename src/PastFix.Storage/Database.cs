@@ -23,11 +23,53 @@ public static class Database
 
     static Database() => SqlMapper.AddTypeHandler(new VectorHandler());
 
-    public static NpgsqlDataSource CreateDataSource(string connectionString)
+    /// <summary>
+    /// The setting (a boolean) that says the connection string goes through a transaction pooler such as Neon's
+    /// PgBouncer endpoint. It applies <see cref="ApplyPoolerSettings"/>; off, nothing changes.
+    /// </summary>
+    public const string PoolerSetting = "Database:Pooler";
+
+    // Data sources made for a pooler, so migrations can refuse them whatever the host is called.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NpgsqlDataSource, object> Pooled = new();
+
+    public static NpgsqlDataSource CreateDataSource(string connectionString, bool pooler = false)
     {
-        var builder = new NpgsqlDataSourceBuilder(connectionString);
+        var builder = new NpgsqlDataSourceBuilder(pooler ? ApplyPoolerSettings(connectionString) : connectionString);
         builder.UseVector();
-        return builder.Build();
+        var dataSource = builder.Build();
+        if (pooler)
+        {
+            Pooled.Add(dataSource, new object());
+        }
+
+        return dataSource;
+    }
+
+    /// <summary>
+    /// The connection settings for a transaction pooler: no <c>DISCARD ALL</c> when a connection returns to Npgsql's pool
+    /// (it means nothing there, and every setting we use is transaction-local), a small pool, and timeouts that leave
+    /// room for a cold start.
+    /// </summary>
+    public static string ApplyPoolerSettings(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            NoResetOnClose = true, MaxPoolSize = 5, Timeout = 15, CommandTimeout = 30
+        }.ConnectionString;
+
+    /// <summary>
+    /// Refuses a data source that goes through a transaction pooler. Migrations hold a session advisory lock, and a
+    /// pooler may give the unlock to another server connection; use the database's direct host.
+    /// </summary>
+    public static void RequireDirect(NpgsqlDataSource dataSource)
+    {
+        var host = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Host ?? "";
+        if (Pooled.TryGetValue(dataSource, out _) || host.Contains("-pooler", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Migrations and loading need a direct connection: they hold a session advisory lock, which a transaction pooler "
+                + $"(PgBouncer, Neon's '-pooler' host) can't keep. Use the direct host (without '-pooler') in ConnectionStrings:{OwnerConnectionStringName}, "
+                + $"and leave {PoolerSetting} off for it.");
+        }
     }
 
     /// <summary>

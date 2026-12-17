@@ -23,6 +23,7 @@ public static class SchemaMigrator
     /// <summary>Applies every missing script. Returns the versions applied, which is empty when it's up to date.</summary>
     public static async Task<IReadOnlyList<int>> MigrateAsync(NpgsqlDataSource dataSource, CancellationToken cancellationToken = default)
     {
+        Database.RequireDirect(dataSource);
         var applied = new List<int>();
         await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
         {

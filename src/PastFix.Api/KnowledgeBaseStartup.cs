@@ -41,7 +41,11 @@ public static partial class KnowledgeBaseStartup
     public static IServiceCollection AddKnowledgeBase(this IServiceCollection services)
     {
         // One data source for the app's lifetime: startup reads the knowledge base through it, answers write usage rows.
-        services.AddSingleton(sp => Database.CreateDataSource(ConnectionStringFrom(sp.GetRequiredService<IConfiguration>())));
+        services.AddSingleton(sp =>
+        {
+            var config = sp.GetRequiredService<IConfiguration>();
+            return Database.CreateDataSource(ConnectionStringFrom(config), config.GetValue<bool>(Database.PoolerSetting));
+        });
         services.AddSingleton<DatabaseActivity>();
         services.AddSingleton(sp => StateDirectory.From(sp.GetRequiredService<IConfiguration>()));
 
