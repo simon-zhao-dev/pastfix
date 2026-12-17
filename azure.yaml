@@ -25,7 +25,8 @@ services:
     host: staticwebapp
     dist: dist/pastfix-web/browser
     hooks:
-      # After `npm run build`: config.json (the API origin, the admin and Turnstile settings) and the headers.
+      # After `npm run build`: config.json (the API origin, the admin and Turnstile settings) and the headers. Needs
+      # TURNSTILE_SITE_KEY (and the three ADMIN_* client values, or none) in the azd environment.
       postbuild:
         shell: sh
-        run: bash ../infra/scripts/write-web-config.sh dist/pastfix-web/browser
+        run: REQUIRE_TURNSTILE_SITE_KEY=1 bash ../infra/scripts/write-web-config.sh dist/pastfix-web/browser

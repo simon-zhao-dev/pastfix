@@ -3,6 +3,9 @@ name: Load
 # Migrates the Neon database and replaces its data with data/ from main (plan 4.4). By hand only. The owner's connection
 # string exists in the `database` environment (required reviewer; deployment branch: main) and nowhere else: it never
 # reaches App Service. It must be Neon's DIRECT endpoint, because session advisory locks don't work through PgBouncer.
+# The secret NEON_OWNER_CONNECTION_STRING is in Npgsql's key=value form, with verified TLS and channel binding:
+#   Host=ep-<name>.us-east-1.aws.neon.tech;Database=pastfix;Username=<owner role>;Password=<password>;SSL Mode=VerifyFull;Channel Binding=Require
+# (the host without '-pooler'). Npgsql 11 does not accept the postgresql://... URI that Neon's console shows: convert it.
 on: workflow_dispatch
 
 jobs:

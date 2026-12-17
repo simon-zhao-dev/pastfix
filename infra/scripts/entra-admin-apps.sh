@@ -195,6 +195,7 @@ cat << VALUES
 Done. None of these values is a secret. The admin object ID is yours, and the page's access check uses it.
 
   azd env set ADMIN_TENANT_ID $tenant_id --environment $env_name
+  azd env set ADMIN_SPA_CLIENT_ID $spa_app --environment $env_name
   azd env set ADMIN_API_CLIENT_ID $api_app --environment $env_name
   azd env set ADMIN_OBJECT_ID $user_id --environment $env_name
 
@@ -202,5 +203,6 @@ Done. None of these values is a secret. The admin object ID is yours, and the pa
   gh variable set ADMIN_SPA_CLIENT_ID --env production --body $spa_app
   gh variable set ADMIN_API_CLIENT_ID --env production --body $api_app
 
-Then run 'azd provision' (it sets the API's Admin__* settings) and merge or re-run the deploy (it writes the page's config).
+All three ADMIN_* client values go to azd: its web build (write-web-config.sh) needs the tenant and both client IDs, or none.
+Then run 'azd provision' (it sets the API's Admin__* settings) and 'azd deploy', or merge or re-run the deploy job (it writes the page's config).
 VALUES

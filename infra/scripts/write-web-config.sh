@@ -9,7 +9,10 @@
 #   COLD_START_SECONDS   optional: the measured median cold start in seconds (8.1)
 #   ADMIN_TENANT_ID, ADMIN_SPA_CLIENT_ID, ADMIN_API_CLIENT_ID
 #                        optional, all three or none: the admin page's Entra settings; none turns the page off
-#   TURNSTILE_SITE_KEY   optional: the Turnstile widget's site key (not secret)
+#   TURNSTILE_SITE_KEY   the Turnstile widget's site key (not secret). Optional, unless REQUIRE_TURNSTILE_SITE_KEY=1
+#   REQUIRE_TURNSTILE_SITE_KEY
+#                        1 in the azd hook and the deploy job: Bicep turns Turnstile on for the demo's API, so a page
+#                        without the widget would get a 403 on every question. Unset for the local CSP check.
 set -euo pipefail
 
 fail() {
@@ -47,6 +50,9 @@ if [[ -n "$tenant" || -n "$spa" || -n "$api_client" ]]; then
 fi
 
 turnstile="null"
+if [[ -z "${TURNSTILE_SITE_KEY:-}" && "${REQUIRE_TURNSTILE_SITE_KEY:-}" == "1" ]]; then
+  fail "TURNSTILE_SITE_KEY is not set, but the demo's API needs a Turnstile token for every answer. Create the widget for the static web app's host name, then 'azd env set TURNSTILE_SITE_KEY <site key>' (azd) or set the GitHub variable TURNSTILE_SITE_KEY (deploy job)"
+fi
 if [[ -n "${TURNSTILE_SITE_KEY:-}" ]]; then
   [[ "$TURNSTILE_SITE_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || fail "TURNSTILE_SITE_KEY has unexpected characters"
   turnstile="\"$TURNSTILE_SITE_KEY\""

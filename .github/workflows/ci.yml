@@ -271,6 +271,7 @@ jobs:
           ADMIN_SPA_CLIENT_ID: ${{ vars.ADMIN_SPA_CLIENT_ID }}
           ADMIN_API_CLIENT_ID: ${{ vars.ADMIN_API_CLIENT_ID }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          REQUIRE_TURNSTILE_SITE_KEY: "1"
         run: bash infra/scripts/write-web-config.sh web/dist/pastfix-web/browser
 
       # The deploy identity can only read and list the static web app's secrets: the token is fetched, never stored.
@@ -293,7 +294,15 @@ jobs:
         run: npx --yes @azure/static-web-apps-cli@2.1.0 deploy web/dist/pastfix-web/browser --env production
 
       # Asks no real question, so a deploy spends nothing. A missing script fails the deploy.
+      # With the web origin, so CORS from it and the Static Web Apps headers are checked too.
       - name: Smoke test
         env:
           API_BASE_URL: ${{ steps.apps.outputs.api_base_url }}
-        run: bash infra/scripts/smoke-azure.sh "$API_BASE_URL"
+          SWA: ${{ steps.apps.outputs.swa }}
+        run: |
+          swa_host="$(az staticwebapp show --name "$SWA" --resource-group "$RESOURCE_GROUP" --query defaultHostname -o tsv)"
+          if [[ -z "$swa_host" ]]; then
+            echo "::error::Could not read the static web app's host name"
+            exit 1
+          fi
+          bash infra/scripts/smoke-azure.sh "$API_BASE_URL" "https://$swa_host"

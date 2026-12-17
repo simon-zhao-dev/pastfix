@@ -46,6 +46,23 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
   }
 }
 
+// Publishing with basic auth (FTP and SCM user/password) is turned off: deploys use OIDC and Entra tokens (5.1).
+resource ftpBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: webApp
+  name: 'ftp'
+  properties: {
+    allow: false
+  }
+}
+
+resource scmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: webApp
+  name: 'scm'
+  properties: {
+    allow: false
+  }
+}
+
 // Application logging to the file system at Information: container stdout lands in /home/LogFiles, and
 // `az webapp log tail` streams it. On Linux the quota and retention live in the file-system HTTP log settings.
 // No Log Analytics, no Application Insights, no diagnostic settings.

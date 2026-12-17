@@ -70,8 +70,12 @@ while :; do
   sleep "${SMOKE_HEALTH_RETRY_INTERVAL:-5}"
 done
 challenge="false"
+answers="unknown"
+pause_reason=""
 if [[ "$status" == "200" ]] && jq -e '.status == "ok" and (.answers | type == "boolean")' "$work/health.body" > /dev/null 2>&1; then
-  pass "health: 200, status ok, answers=$(jq -r '.answers' "$work/health.body"), pausedUntil=$(jq -r '.pausedUntil' "$work/health.body"), searchMode=$(jq -r '.searchMode' "$work/health.body")"
+  answers="$(jq -r '.answers' "$work/health.body")"
+  pause_reason="$(jq -r '.pauseReason // empty' "$work/health.body")"
+  pass "health: 200, status ok, answers=$answers, pausedUntil=$(jq -r '.pausedUntil' "$work/health.body"), pauseReason=${pause_reason:-none}, searchMode=$(jq -r '.searchMode' "$work/health.body")"
   challenge="$(jq -r '.challenge' "$work/health.body")"
 else
   fail "health: expected 200 with status ok and an answers flag, got $status"
@@ -85,9 +89,17 @@ else
 fi
 
 # --- a keyword search ---------------------------------------------------------------------------------------------
+# The soft quota guard (daily-quota) stops search too, with a typed 503 until 00:00 UTC: that is the app working.
 status="$(call "$work/search" -G --data-urlencode "q=printer" --data-urlencode "mode=keyword" "$api/api/clients/dental-clinic/runbooks/search")"
 count="$(jq -r 'if type == "array" then length else -1 end' "$work/search.body" 2> /dev/null || echo -1)"
-if [[ "$status" == "200" && "$count" -gt 0 ]]; then
+if [[ "$pause_reason" == "daily-quota" ]]; then
+  type="$(jq -r '.type // empty' "$work/search.body" 2> /dev/null || true)"
+  if [[ "$status" == "503" && "$type" == "urn:pastfix:problem:daily-quota" ]]; then
+    pass "keyword search: 503 daily-quota while the demo rests"
+  else
+    fail "keyword search: health says daily-quota, so expected 503 urn:pastfix:problem:daily-quota, got $status '${type:-no type}'"
+  fi
+elif [[ "$status" == "200" && "$count" -gt 0 ]]; then
   pass "keyword search: 200 with $count results"
 else
   fail "keyword search: expected 200 with results, got $status and $count results"
@@ -161,7 +173,11 @@ else
 fi
 
 # --- answers without a Turnstile token ----------------------------------------------------------------------------
-if [[ "$challenge" == "true" ]]; then
+# Answers legitimately paused (the daily cap, the quota guard, an update pending, the database paused) is not a failed
+# deploy: the check is skipped and the reason printed.
+if [[ "$answers" == "false" ]]; then
+  skip "answers: paused or off (pauseReason=${pause_reason:-none; no reason means answers are not configured}), so the 403 check does not apply"
+elif [[ "$challenge" == "true" ]]; then
   status="$(call "$work/answer" -X POST -H 'Content-Type: application/json' \
     --data '{"question":"How do I reset a password?"}' "$api/api/clients/dental-clinic/answers")"
   type="$(jq -r '.type // empty' "$work/answer.body" 2> /dev/null || true)"
