@@ -22,19 +22,19 @@ public static class Endpoints
 
         var client = api.MapGroup("/clients/{clientId}");
 
-        client.MapGet("/runbooks/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
-            BadQuery(q) ?? BadMode(mode, out var requested)
+        client.MapGet("/runbooks/search", async (HttpContext http, SearchModes modes, RateLimits limits, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
+            BadQuery(q) ?? BadMode(mode, out var requested) ?? HybridLimit(http, modes, limits, requested)
             ?? Results.Ok(await modes.For(requested).SearchRunbooksAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
-            .Produces<IReadOnlyList<RunbookHit>>().ProducesProblem(400).ProducesProblem(503);
+            .Produces<IReadOnlyList<RunbookHit>>().ProducesProblem(400).ProducesProblem(429).ProducesProblem(503);
 
         client.MapGet("/runbooks/{runbookId}", (SearchModes modes, string clientId, string runbookId, string? section) =>
             Results.Ok(modes.For(null).GetRunbookSection(clientId, runbookId, section)))
             .Produces<SectionResult>().ProducesProblem(400).ProducesProblem(404);
 
-        client.MapGet("/tickets/search", async (SearchModes modes, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
-            BadQuery(q) ?? BadMode(mode, out var requested)
+        client.MapGet("/tickets/search", async (HttpContext http, SearchModes modes, RateLimits limits, string clientId, string? q, int? max, string? mode, CancellationToken ct) =>
+            BadQuery(q) ?? BadMode(mode, out var requested) ?? HybridLimit(http, modes, limits, requested)
             ?? Results.Ok(await modes.For(requested).FindSimilarTicketsAsync(clientId, q!, max ?? KnowledgeBase.DefaultMaxResults, ct)))
-            .Produces<IReadOnlyList<TicketHit>>().ProducesProblem(400).ProducesProblem(503);
+            .Produces<IReadOnlyList<TicketHit>>().ProducesProblem(400).ProducesProblem(429).ProducesProblem(503);
 
         client.MapGet("/tickets/{ticketId}", (SearchModes modes, string clientId, string ticketId) =>
             Results.Ok(modes.For(null).GetTicket(clientId, ticketId)))
@@ -51,6 +51,13 @@ public static class Endpoints
         string.IsNullOrWhiteSpace(q) ? Problem("The query parameter 'q' is required.")
         : q.Length > MaxQueryLength ? Problem($"The query parameter 'q' can be at most {MaxQueryLength} characters.")
         : null;
+
+    // Null unless this is a hybrid search and the visitor has used up their hourly hybrid allowance. Hybrid on a
+    // keyword-only server is left to the 400 from modes.For.
+    private static IResult? HybridLimit(HttpContext http, SearchModes modes, RateLimits limits, SearchMode? requested) =>
+        (requested ?? modes.Default) == SearchMode.Hybrid && modes.Available.Contains(SearchMode.Hybrid)
+            ? limits.HitHybridLimit(http)
+            : null;
 
     private static string Name(SearchMode mode) => mode.ToString().ToLowerInvariant();
 

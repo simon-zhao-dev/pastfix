@@ -1,0 +1,231 @@
+namespace PastFix.Api;
+
+/// <summary>The limits from <c>Limits:*</c>. In memory, so they reset when the app restarts (F1 runs exactly one instance).</summary>
+public sealed class LimitSettings
+{
+    public const string SectionName = "Limits";
+
+    public int AnswersPerHour { get; init; } = 10;
+    public int ConcurrentAnswers { get; init; } = 4;
+    public int HybridPerHour { get; init; } = 60;
+    public int RequestsPerMinute { get; init; } = 60;
+    public int RequestsPerHour { get; init; } = 600;
+}
+
+/// <summary>Why a request was turned away. The values are the problem type suffixes.</summary>
+public static class RejectionReasons
+{
+    public const string AnswerLimit = "answer-limit";
+    public const string Busy = "busy";
+    public const string HybridLimit = "hybrid-limit";
+    public const string RequestLimit = "request-limit";
+
+    public static string TypeUri(string reason) => $"urn:pastfix:problem:{reason}";
+}
+
+/// <summary>
+/// How many requests were turned away, per reason and UTC day. Counts only: nothing about who. In memory; task 5
+/// keeps it in the state file and flushes it to the database.
+/// </summary>
+public sealed class RejectionCounter(TimeProvider time)
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<(DateOnly Day, string Reason), int> _counts = [];
+
+    public void Count(string reason)
+    {
+        var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        lock (_lock)
+        {
+            _counts[(day, reason)] = _counts.GetValueOrDefault((day, reason)) + 1;
+        }
+    }
+
+    /// <summary>Every count so far, by day and reason.</summary>
+    public IReadOnlyDictionary<(DateOnly Day, string Reason), int> Snapshot()
+    {
+        lock (_lock)
+        {
+            return new Dictionary<(DateOnly, string), int>(_counts);
+        }
+    }
+
+    public int Today(string reason) => Snapshot().GetValueOrDefault((DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime), reason));
+}
+
+/// <summary>
+/// Sliding-window counters per visitor key. A hit is recorded only when every window has room, so a turned-away
+/// request does not extend anyone's wait.
+/// </summary>
+public sealed class VisitorWindows(TimeProvider time, params (int Limit, TimeSpan Window)[] rules)
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, Queue<long>> _hits = [];
+    private readonly TimeSpan _longest = rules.Max(r => r.Window);
+    private long _lastSweep;
+
+    /// <summary>Records a hit, or says how long until there would be room.</summary>
+    public bool TryHit(string key, out TimeSpan retryAfter)
+    {
+        var now = time.GetTimestamp();
+        lock (_lock)
+        {
+            Sweep(now);
+            var queue = _hits.TryGetValue(key, out var existing) ? existing : _hits[key] = new Queue<long>();
+            Prune(queue, now);
+
+            retryAfter = TimeSpan.Zero;
+            foreach (var (limit, window) in rules)
+            {
+                var inWindow = queue.Where(t => time.GetElapsedTime(t, now) < window).ToList();
+                if (inWindow.Count >= limit)
+                {
+                    // Room appears when the hit that is limit-th from the newest leaves the window.
+                    var wait = window - time.GetElapsedTime(inWindow[inWindow.Count - limit], now);
+                    retryAfter = wait > retryAfter ? wait : retryAfter;
+                }
+            }
+
+            if (retryAfter > TimeSpan.Zero)
+            {
+                return false;
+            }
+
+            queue.Enqueue(now);
+            return true;
+        }
+    }
+
+    private void Prune(Queue<long> queue, long now)
+    {
+        while (queue.Count > 0 && time.GetElapsedTime(queue.Peek(), now) >= _longest)
+        {
+            queue.Dequeue();
+        }
+    }
+
+    // Visitors who left are forgotten at most once a minute, so the table can't grow without bound.
+    private void Sweep(long now)
+    {
+        if (_lastSweep != 0 && time.GetElapsedTime(_lastSweep, now) < TimeSpan.FromMinutes(1))
+        {
+            return;
+        }
+
+        _lastSweep = now;
+        foreach (var (key, queue) in _hits.ToList())
+        {
+            Prune(queue, now);
+            if (queue.Count == 0)
+            {
+                _hits.Remove(key);
+            }
+        }
+    }
+}
+
+/// <summary>The four limits of the public demo, plus the problem responses for them.</summary>
+public sealed class RateLimits
+{
+    private readonly VisitorWindows _answers;
+    private readonly VisitorWindows _hybrid;
+    private readonly VisitorWindows _requests;
+    private readonly int _maxConcurrent;
+    private int _running;
+
+    public RateLimits(LimitSettings settings, TimeProvider time, VisitorKey visitors, RejectionCounter rejections)
+    {
+        Visitors = visitors;
+        Rejections = rejections;
+        _maxConcurrent = settings.ConcurrentAnswers;
+        _answers = new VisitorWindows(time, (settings.AnswersPerHour, TimeSpan.FromHours(1)));
+        _hybrid = new VisitorWindows(time, (settings.HybridPerHour, TimeSpan.FromHours(1)));
+        _requests = new VisitorWindows(time,
+            (settings.RequestsPerMinute, TimeSpan.FromMinutes(1)), (settings.RequestsPerHour, TimeSpan.FromHours(1)));
+    }
+
+    public VisitorKey Visitors { get; }
+
+    public RejectionCounter Rejections { get; }
+
+    /// <summary>The answer allowance of this request's visitor: null when it is used, else the 429.</summary>
+    public IResult? HitAnswerLimit(HttpContext http) =>
+        Hit(_answers, http, RejectionReasons.AnswerLimit, "Too many answers: the limit is per visitor and per hour.");
+
+    public IResult? HitHybridLimit(HttpContext http) =>
+        Hit(_hybrid, http, RejectionReasons.HybridLimit, "Too many hybrid searches: the limit is per visitor and per hour.");
+
+    public IResult? HitRequestLimit(HttpContext http) =>
+        Hit(_requests, http, RejectionReasons.RequestLimit, "Too many requests: slow down.");
+
+    /// <summary>
+    /// Takes one of the answer slots. The lease is released when the response has ended (or by hand); a null lease
+    /// means all slots are busy and <paramref name="busy"/> is the 429.
+    /// </summary>
+    public AnswerSlot? TryEnterAnswer(HttpContext http, out IResult? busy)
+    {
+        if (Interlocked.Increment(ref _running) > _maxConcurrent)
+        {
+            Interlocked.Decrement(ref _running);
+            busy = Reject(http, RejectionReasons.Busy, "The assistant is busy answering other questions. Try again in a few seconds.", 5);
+            return null;
+        }
+
+        busy = null;
+        return new AnswerSlot(() => Interlocked.Decrement(ref _running));
+    }
+
+    private IResult? Hit(VisitorWindows windows, HttpContext http, string reason, string detail)
+    {
+        if (windows.TryHit(Visitors.For(http), out var retryAfter))
+        {
+            return null;
+        }
+
+        return Reject(http, reason, detail, Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)));
+    }
+
+    private IResult Reject(HttpContext http, string reason, string detail, int retryAfterSeconds)
+    {
+        Rejections.Count(reason);
+        http.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Problem(
+            type: RejectionReasons.TypeUri(reason), title: "Too many requests", detail: detail,
+            statusCode: StatusCodes.Status429TooManyRequests);
+    }
+}
+
+/// <summary>One of the concurrent answer slots; releasing twice is harmless.</summary>
+public sealed class AnswerSlot(Action release)
+{
+    private Action? _release = release;
+
+    public void Release() => Interlocked.Exchange(ref _release, null)?.Invoke();
+}
+
+/// <summary>The request limit for every route, then the registration of the limits.</summary>
+public static class RateLimitSetup
+{
+    public static IServiceCollection AddRateLimits(this IServiceCollection services)
+    {
+        services.AddSingleton(sp => sp.GetRequiredService<IConfiguration>().GetSection(LimitSettings.SectionName).Get<LimitSettings>()
+            ?? new LimitSettings());
+        services.AddSingleton<RejectionCounter>();
+        services.AddSingleton<RateLimits>();
+        return services;
+    }
+
+    /// <summary>After CORS, so a 429 keeps the CORS and security headers.</summary>
+    public static void UseRequestLimit(this WebApplication app) =>
+        app.Use(async (context, next) =>
+        {
+            var limits = context.RequestServices.GetRequiredService<RateLimits>();
+            if (limits.HitRequestLimit(context) is { } rejected)
+            {
+                await rejected.ExecuteAsync(context);
+                return;
+            }
+
+            await next(context);
+        });
+}

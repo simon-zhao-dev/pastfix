@@ -17,6 +17,9 @@ builder.Services.AddPastFixOpenApi();
 // Forwarded headers, request size limits, CORS and the visitor key.
 builder.AddHosting();
 
+// Per-visitor and total limits, and the count of turned-away requests.
+builder.Services.AddRateLimits();
+
 var app = builder.Build();
 
 // Before the first request, so a database or data problem stops startup instead of failing requests.
@@ -25,6 +28,7 @@ await KnowledgeBaseStartup.InitializeAsync(app);
 app.UseHosting();
 app.UseMiddleware<ErrorMapping>();
 app.UseCors();
+app.UseRequestLimit();
 
 app.MapOpenApi();
 app.MapPastFixEndpoints();

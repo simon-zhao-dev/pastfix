@@ -81,7 +81,7 @@ public static class AnswerEndpoints
     public static IEndpointRouteBuilder MapAnswerEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/clients/{clientId}/answers", async (
-            HttpContext http, SearchModes modes, AnswerAvailability availability, string clientId, AnswerRequest? body) =>
+            HttpContext http, SearchModes modes, AnswerAvailability availability, RateLimits limits, string clientId, AnswerRequest? body) =>
         {
             // 1. The body.
             var badMode = BadMode(body?.Mode, out var requested);
@@ -98,8 +98,29 @@ public static class AnswerEndpoints
             // 2. The client guard, before the mode is even looked at; retrieval runs it again on the chosen base.
             modes.For(SearchMode.Keyword).GetClient(clientId);
 
-            // 3 to 5. The mode's knowledge base (hybrid on a keyword server is a 400), retrieval, the usage row.
+            // The mode's knowledge base: hybrid on a keyword server is a 400, so it comes before the limits.
             var knowledgeBase = modes.For(requested);
+
+            // 3. The visitor's hourly allowance, then a free answer slot. Only requests that passed every check above
+            // use them. (The quota guard, the Turnstile token and the daily model cap slot in around these.)
+            if (limits.HitAnswerLimit(http) is { } limited)
+            {
+                return limited;
+            }
+
+            if (limits.TryEnterAnswer(http, out var busy) is not { } slot)
+            {
+                return busy!;
+            }
+
+            // Freed when the response ends, whatever way it ends.
+            http.Response.OnCompleted(() =>
+            {
+                slot.Release();
+                return Task.CompletedTask;
+            });
+
+            // 4 and 5. Retrieval and the usage row.
             var answers = http.RequestServices.GetRequiredService<AnswerService>();
             var mode = (requested ?? modes.Default).ToString().ToLowerInvariant();
             var prepared = await answers.PrepareAsync(knowledgeBase, mode, clientId, body!.Question!, http.RequestAborted);
@@ -114,6 +135,7 @@ public static class AnswerEndpoints
         .Accepts<AnswerRequest>("application/json")
         .Produces<AnswerEvent>(StatusCodes.Status200OK, "text/event-stream")
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return app;

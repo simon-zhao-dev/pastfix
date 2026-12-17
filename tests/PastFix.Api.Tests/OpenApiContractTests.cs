@@ -48,11 +48,11 @@ public class OpenApiContractTests(ApiFactory factory) : IClassFixture<ApiFactory
         {
             ["/api/health"] = ("get", ["200"]),
             ["/api/clients"] = ("get", ["200"]),
-            ["/api/clients/{clientId}/runbooks/search"] = ("get", ["200", "400", "503"]),
+            ["/api/clients/{clientId}/runbooks/search"] = ("get", ["200", "400", "429", "503"]),
             ["/api/clients/{clientId}/runbooks/{runbookId}"] = ("get", ["200", "400", "404"]),
-            ["/api/clients/{clientId}/tickets/search"] = ("get", ["200", "400", "503"]),
+            ["/api/clients/{clientId}/tickets/search"] = ("get", ["200", "400", "429", "503"]),
             ["/api/clients/{clientId}/tickets/{ticketId}"] = ("get", ["200", "400", "404"]),
-            ["/api/clients/{clientId}/answers"] = ("post", ["200", "400", "503"]),
+            ["/api/clients/{clientId}/answers"] = ("post", ["200", "400", "429", "503"]),
         };
 
         Assert.Equal(expected.Keys.Order(), paths.Select(p => p.Key).Order());

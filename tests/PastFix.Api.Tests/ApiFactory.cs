@@ -87,6 +87,14 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
         builder.UseSetting(KnowledgeBaseStartup.LoadDataFolderSetting, LoadDataFolderOnStartup ? "true" : "false");
         builder.UseSetting("DataPath", DataFolder.Resolve(null));
+        // Roomy defaults, so a test that sends many requests isn't limited by accident; tests of the limits set their own.
+        foreach (var (key, value) in new Dictionary<string, string> {
+            ["Limits:AnswersPerHour"] = "1000", ["Limits:ConcurrentAnswers"] = "100", ["Limits:HybridPerHour"] = "100000",
+            ["Limits:RequestsPerMinute"] = "100000", ["Limits:RequestsPerHour"] = "1000000" })
+        {
+            builder.UseSetting(key, value);
+        }
+
         foreach (var (key, value) in Settings)
         {
             builder.UseSetting(key, value);
