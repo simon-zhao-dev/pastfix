@@ -17,7 +17,16 @@ public sealed record DataLoad(Guid LoadId, string DataSha256);
 
 /// <summary>Writes the whole knowledge base to the database, replacing what was there.</summary>
 /// <summary>The migrations a load applied, and the load it wrote.</summary>
-public sealed record LoadResult(IReadOnlyList<int> Applied, DataLoad Load);
+public sealed record LoadResult(IReadOnlyList<int> Applied, DataLoad Load)
+{
+    /// <summary>The highest migration in the database after the load: every script has been applied by then.</summary>
+    public int SchemaVersion => SchemaMigrator.Scripts.Max(s => s.Version);
+
+    /// <summary>
+    /// The load command's last line, in a form the load workflow parses to set PASTFIX_LOAD_ID and PASTFIX_SCHEMA_VERSION.
+    /// </summary>
+    public string SummaryLine => $"PASTFIX_LOAD_RESULT load_id={Load.LoadId} schema_version={SchemaVersion}";
+}
 
 public static partial class DataLoader
 {

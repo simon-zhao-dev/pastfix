@@ -145,7 +145,8 @@ static async Task<int> Load(Dictionary<string, string?> options, string dataRoot
     var target = new NpgsqlConnectionStringBuilder(connectionString);
     await using var dataSource = Database.CreateDataSource(connectionString);
     options.TryGetValue("--app-login", out var appLogin);
-    var applied = (await DataLoader.MigrateAndLoadAsync(dataSource, clients, appLogin, cancellationToken)).Applied;
+    var result = await DataLoader.MigrateAndLoadAsync(dataSource, clients, appLogin, cancellationToken);
+    var applied = result.Applied;
 
     Console.WriteLine($"Database '{target.Database}' on {target.Host}:{target.Port}"
         + (applied.Count == 0 ? ", schema up to date." : $", applied schema version {string.Join(", ", applied)}."));
@@ -157,6 +158,9 @@ static async Task<int> Load(Dictionary<string, string?> options, string dataRoot
     }
 
     Console.WriteLine($"Loaded {clients.Count} clients." + (appLogin is null ? "" : $" Granted pastfix_app to {appLogin}."));
+
+    // The last line, for the load workflow to parse.
+    Console.WriteLine(result.SummaryLine);
     return 0;
 }
 

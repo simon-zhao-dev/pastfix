@@ -1,0 +1,69 @@
+name: Load
+
+# Migrates the Neon database and replaces its data with data/ from main (plan 4.4). By hand only. The owner's connection
+# string exists in the `database` environment (required reviewer; deployment branch: main) and nowhere else: it never
+# reaches App Service. It must be Neon's DIRECT endpoint, because session advisory locks don't work through PgBouncer.
+on: workflow_dispatch
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: database
+    concurrency:
+      group: load-database
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # The secret goes in through the environment, so it is never in a command line and is masked in the log.
+      # Neither the command nor the CLI prints it.
+      - name: Migrate and load
+        id: load
+        env:
+          NEON_OWNER: ${{ secrets.NEON_OWNER_CONNECTION_STRING }}
+        run: |
+          set -o pipefail
+          dotnet run --project src/PastFix.Cli -c Release -- load --ConnectionString "$NEON_OWNER" --app-login pastfix_api | tee load.log
+          line="$(tail -n 1 load.log)"
+          if [[ ! "$line" =~ ^PASTFIX_LOAD_RESULT\ load_id=([0-9a-f-]{36})\ schema_version=([0-9]+)$ ]]; then
+            echo "::error::The load command's last line was not the expected result line"
+            exit 1
+          fi
+          {
+            echo "load_id=${BASH_REMATCH[1]}"
+            echo "schema_version=${BASH_REMATCH[2]}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Changing an app setting restarts the app; the new process sees the new load ID and rebuilds its snapshot.
+      - name: Tell the app about the new load
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOAD_ID: ${{ steps.load.outputs.load_id }}
+          SCHEMA_VERSION: ${{ steps.load.outputs.schema_version }}
+        run: |
+          web_app="$(az webapp list --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)"
+          if [[ -z "$web_app" ]]; then
+            echo "::error::No web app in $RESOURCE_GROUP"
+            exit 1
+          fi
+          az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$web_app" \
+            --settings "PASTFIX_LOAD_ID=$LOAD_ID" "PASTFIX_SCHEMA_VERSION=$SCHEMA_VERSION" --query "length(@)" -o tsv
+          {
+            echo "### Load finished"
+            echo "load_id: \`$LOAD_ID\`, schema version: \`$SCHEMA_VERSION\`. The app restarts with the new data."
+          } >> "$GITHUB_STEP_SUMMARY"
