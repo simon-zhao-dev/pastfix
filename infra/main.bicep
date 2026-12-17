@@ -1,0 +1,77 @@
+// The free Azure resources for the public demo (plan 3.1): one resource group, so `azd down` removes everything
+// it holds. Not described here, and not removed by `azd down`: the Neon project, the Entra app registrations, and the
+// GitHub environments and secrets.
+targetScope = 'subscription'
+
+@minLength(1)
+@maxLength(40)
+@description('The azd environment name, e.g. pastfix-prod. Every resource name is <prefix>-<this>.')
+param environmentName string
+
+@description('The web app, plan and identity region (East US, next to Neon aws-us-east-1).')
+param location string
+
+@allowed([
+  'westus2'
+  'centralus'
+  'eastus2'
+  'westeurope'
+  'eastasia'
+])
+@description('The Static Web App region: one of its five allowed regions (it serves from a global network anyway).')
+param swaLocation string = 'eastus2'
+
+@description('Where the budget sends its two notifications.')
+param alertEmail string
+
+@description('The Entra tenant for the admin API; empty turns the admin API off.')
+param adminTenantId string = ''
+
+@description('The "PastFix API" app registration client ID (the token audience).')
+param adminApiClientId string = ''
+
+@description('The object ID of the one user who may use the admin API.')
+param adminObjectId string = ''
+
+@description('True once the web app exists, so its current app settings are read and merged instead of replaced.')
+param webAppExists bool = false
+
+@description('The GitHub repository (owner/name) whose production and database environments may sign in as the deploy identity.')
+param gitHubRepository string = 'simon-zhao-dev/pastfix'
+
+@description('The first day of the budget period (the first of the current month on the first provision).')
+param budgetStartDate string = '${utcNow('yyyy-MM')}-01'
+
+var tags = { 'azd-env-name': environmentName }
+
+resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+  name: 'rg-${environmentName}'
+  location: location
+  tags: tags
+}
+
+module resources 'resources.bicep' = {
+  name: 'resources'
+  scope: rg
+  params: {
+    environmentName: environmentName
+    location: location
+    swaLocation: swaLocation
+    tags: tags
+    alertEmail: alertEmail
+    adminTenantId: adminTenantId
+    adminApiClientId: adminApiClientId
+    adminObjectId: adminObjectId
+    webAppExists: webAppExists
+    gitHubRepository: gitHubRepository
+    budgetStartDate: budgetStartDate
+  }
+}
+
+output AZURE_LOCATION string = location
+output AZURE_RESOURCE_GROUP string = rg.name
+output WEB_APP_NAME string = resources.outputs.webAppName
+output STATIC_WEB_APP_NAME string = resources.outputs.staticWebAppName
+output API_BASE_URL string = resources.outputs.apiBaseUrl
+output SWA_HOSTNAME string = resources.outputs.staticWebAppHostname
+output AZURE_DEPLOY_CLIENT_ID string = resources.outputs.deployClientId

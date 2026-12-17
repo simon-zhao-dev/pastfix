@@ -23,3 +23,6 @@ dist/
 
 # Private planning notes
 docs/
+
+# azd environments (values and outputs per environment)
+.azure/

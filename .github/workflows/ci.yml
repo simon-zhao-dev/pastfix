@@ -56,6 +56,33 @@ jobs:
       - name: Build
         run: npm run build
 
+  # The Azure description (infra/) and its scripts, checked offline: no Azure login and no secret.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bicep
+        run: |
+          az config set bicep.check_version=false
+          az bicep install --version v0.49.2
+
+      # Bicep exits 0 on warnings, so any diagnostic line fails the step.
+      - name: Bicep build and lint (no warnings)
+        run: |
+          # The JSON goes to a temporary file; the diagnostics are kept. Errors also exit non-zero.
+          build="$(az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/main.json" 2>&1)"
+          lint="$(az bicep lint --file infra/main.bicep 2>&1)"
+          printf '%s\n%s\n' "$build" "$lint"
+          if grep -qE ': (Warning|Error) ' <<< "$build$lint"; then
+            echo "::error::Bicep reported warnings"
+            exit 1
+          fi
+
+      - name: ShellCheck the infra scripts
+        run: shellcheck infra/scripts/*.sh
+
   # The one end-to-end test: the Angular dev server (with its proxy) against the real API on a Testcontainers
   # Postgres and a scripted chat model (tests/PastFix.E2EHost). No secrets; required, like the other jobs.
   e2e:

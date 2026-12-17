@@ -4,6 +4,16 @@
     <RootNamespace>PastFix.Api</RootNamespace>
     <!-- Local secrets (the OpenRouter key) live in user-secrets, never in the repo. -->
     <UserSecretsId>pastfix-api-7c1d2e4a</UserSecretsId>
+    <!-- No ICU: less memory on App Service F1. Every test passes with DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Published only for App Service F1 (Linux, .NET 10 installed): ReadyToRun cuts the JIT on a shared core at
+       cold start. `dotnet publish` sets _IsPublishing, so builds and tests are unchanged and `azd deploy` gets it too. -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>
