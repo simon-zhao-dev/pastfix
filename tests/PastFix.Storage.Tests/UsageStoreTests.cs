@@ -19,7 +19,7 @@ public class UsageStoreTests : IAsyncLifetime
 
     private static AnswerUsageEnd End(decimal? cost = 0.00012345m, string status = "completed") =>
         new(Noon.AddSeconds(3), status, "DeepInfra", "gen-abc", 1200, 85, cost, cost is null ? null : "openrouter",
-            false, false, 2, 1, 640, 2900, null);
+            false, false, 2, 1, 640, 2900, null, IdsRemoved: 1);
 
     [Fact]
     public async Task Start_then_finish_round_trips_every_column()
@@ -57,6 +57,7 @@ public class UsageStoreTests : IAsyncLifetime
         Assert.False(row.truncated);
         Assert.Equal(2, row.citations_valid);
         Assert.Equal(1, row.citations_dropped);
+        Assert.Equal(1, row.ids_removed);
         Assert.Equal(640, row.first_token_ms);
         Assert.Equal(2900, row.total_ms);
         Assert.Null(row.error_code);
@@ -139,7 +140,7 @@ public class UsageStoreTests : IAsyncLifetime
         {
             "id", "client_id", "created_at", "completed_at", "status", "search_mode", "chat_model", "provider",
             "generation_id", "sources_sent", "model_called", "input_tokens", "output_tokens", "cost_usd", "cost_source",
-            "refused", "truncated", "citations_valid", "citations_dropped", "first_token_ms", "total_ms", "error_code",
+            "refused", "truncated", "citations_valid", "citations_dropped", "first_token_ms", "total_ms", "error_code", "ids_removed",
         }.Order().ToList();
         Assert.Equal(expected, columns);
     }

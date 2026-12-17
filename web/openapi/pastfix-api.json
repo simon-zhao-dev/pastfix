@@ -920,6 +920,7 @@
           "refused",
           "truncated",
           "droppedCitations",
+          "removedIds",
           "firstTokenMs",
           "totalMs",
           "type"
@@ -939,6 +940,10 @@
             "type": "boolean"
           },
           "droppedCitations": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "removedIds": {
             "type": "integer",
             "format": "int32"
           },

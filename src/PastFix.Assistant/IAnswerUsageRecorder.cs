@@ -16,6 +16,7 @@ public sealed record AnswerStarted(
     Guid AnswerId, string ClientId, DateTimeOffset CreatedAt, string SearchMode, string ChatModel, int SourcesSent, bool ModelCalled);
 
 /// <summary>What is known when the answer ends. Counts only: the question and the answer text are never recorded.</summary>
+/// <param name="IdsRemoved">Other clients' ticket IDs removed from the prose by <see cref="ForeignIdGuard"/>.</param>
 /// <param name="ErrorCode">
 /// One of <see cref="AnswerErrorCodes"/> for a failed answer, else null. (The startup sweep, not this recorder, writes
 /// 'abandoned' on rows it cancels.)
@@ -32,7 +33,8 @@ public sealed record AnswerFinished(
     int? CitationsDropped,
     int? FirstTokenMs,
     int? TotalMs,
-    string? ErrorCode);
+    string? ErrorCode,
+    int? IdsRemoved = null);
 
 /// <summary>
 /// Records one usage row per answer: started before the model is called, and finished when the answer ends however it

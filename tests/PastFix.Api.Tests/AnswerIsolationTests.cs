@@ -110,6 +110,39 @@ public class AnswerIsolationTests
     }
 
     [Fact]
+    public async Task Foreign_id_in_prose_never_reaches_the_browser()
+    {
+        // Another client's ticket ID written as prose (not a citation), split across deltas; an ID-shaped profile name
+        // that is no client's prefix stays. The count flows to the done event and, through the state file and the
+        // flush, to the usage row.
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon());
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(
+            Text("Recreate the Outlook profile BSD-2026 [DC-1042]. Harper & Lane's ticket HL-23"),
+            Text("02 has the fix, and so does rv-5003."),
+            Usage(1000, 30, null), Finish("stop"));
+        await using var factory = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        UsageLedgerTests.Asleep(time);
+
+        var events = await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+
+        var shown = Text(events);
+        Assert.Equal(
+            "Recreate the Outlook profile BSD-2026 [DC-1042]. Harper & Lane's ticket (ID removed) has the fix, and so does (ID removed).",
+            shown);
+        Assert.DoesNotContain("HL-2302", string.Concat(events.Select(e => e.Data.GetRawText())));
+        Assert.Equal(["DC-1042"], Citations(events));
+        Assert.Equal(0, events[^1].Data.GetProperty("droppedCitations").GetInt32());
+        Assert.Equal(2, events[^1].Data.GetProperty("removedIds").GetInt32());
+
+        Assert.Equal(2, Assert.Single((await Api.StateFile.ReadAsync(dir))!.Pending).IdsRemoved);
+        Assert.True(await factory.Ledger.FlushAsync());
+        Assert.Equal(2, Assert.Single(await UsageRowsAsync(factory)).IdsRemoved);
+    }
+
+    [Fact]
     public async Task Citation_of_an_unretrieved_document_of_the_same_client_is_dropped()
     {
         var retrieved = await TestData.KnowledgeBase.RetrieveAsync(

@@ -46,7 +46,10 @@ public sealed record SourceRef(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RunbookId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TicketId);
 
-/// <summary>Answer text, already filtered: valid citations in canonical form, invalid ones and the refusal marker removed.</summary>
+/// <summary>
+/// Answer text, already filtered: valid citations in canonical form, invalid ones and the refusal marker removed, and
+/// other clients' ticket IDs in prose replaced.
+/// </summary>
 public sealed record DeltaEvent(string Text) : AnswerEvent
 {
     public const string Name = "delta";
@@ -74,8 +77,11 @@ public sealed record UsageEvent(string Model, int? InputTokens, int? OutputToken
     public override string EventName => Name;
 }
 
-/// <summary>Last on success. <paramref name="DroppedCitations"/> counts citations removed because they matched no source sent.</summary>
-public sealed record DoneEvent(bool Refused, bool Truncated, int DroppedCitations, int FirstTokenMs, int TotalMs) : AnswerEvent
+/// <summary>
+/// Last on success. <paramref name="DroppedCitations"/> counts citations removed because they matched no source sent;
+/// <paramref name="RemovedIds"/> counts other clients' ticket IDs removed from the prose (<see cref="ForeignIdGuard"/>).
+/// </summary>
+public sealed record DoneEvent(bool Refused, bool Truncated, int DroppedCitations, int RemovedIds, int FirstTokenMs, int TotalMs) : AnswerEvent
 {
     public const string Name = "done";
 

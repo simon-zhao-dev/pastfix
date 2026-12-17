@@ -418,7 +418,7 @@ public sealed partial class UsageLedger(
             end.Usage.InputTokens, end.Usage.OutputTokens, end.Usage.CostUsd,
             end.Usage.Source is { } source ? Lower(source) : null,
             end.Refused, end.Truncated, end.CitationsValid, end.CitationsDropped, end.FirstTokenMs, end.TotalMs,
-            end.ErrorCode));
+            end.ErrorCode, end.IdsRemoved));
 
     private static string Lower<T>(T value) where T : struct, Enum => value.ToString().ToLowerInvariant();
 }

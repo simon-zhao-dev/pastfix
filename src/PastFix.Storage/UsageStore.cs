@@ -14,10 +14,11 @@ public sealed record AnswerUsageStart(
 /// <summary>What is known when an answer ends. Counts only: no question or answer text is ever stored.</summary>
 /// <param name="Status">"completed", "cancelled" or "failed".</param>
 /// <param name="CostSource">"openrouter" or "estimate", null when there is no cost.</param>
+/// <param name="IdsRemoved">Other clients' ticket IDs removed from the answer's prose (migration 006).</param>
 public sealed record AnswerUsageEnd(
     DateTimeOffset CompletedAt, string Status, string? Provider, string? GenerationId, int? InputTokens, int? OutputTokens,
     decimal? CostUsd, string? CostSource, bool? Refused, bool? Truncated, int? CitationsValid, int? CitationsDropped,
-    int? FirstTokenMs, int? TotalMs, string? ErrorCode);
+    int? FirstTokenMs, int? TotalMs, string? ErrorCode, int? IdsRemoved = null);
 
 /// <summary>One row of usage_report: one UTC day, client and search mode. Times are in milliseconds, over completed answers.</summary>
 public sealed record UsageReportRow(
@@ -41,13 +42,13 @@ public sealed record AnswerUsageRecord(
     Guid Id, string ClientId, DateTimeOffset CreatedAt, string SearchMode, string ChatModel, int SourcesSent, bool ModelCalled,
     DateTimeOffset CompletedAt, string Status, string? Provider, string? GenerationId, int? InputTokens, int? OutputTokens,
     decimal? CostUsd, string? CostSource, bool? Refused, bool? Truncated, int? CitationsValid, int? CitationsDropped,
-    int? FirstTokenMs, int? TotalMs, string? ErrorCode)
+    int? FirstTokenMs, int? TotalMs, string? ErrorCode, int? IdsRemoved = null)
 {
     public static AnswerUsageRecord From(AnswerUsageStart start, AnswerUsageEnd end) => new(
         start.Id, start.ClientId, start.CreatedAt, start.SearchMode, start.ChatModel, start.SourcesSent, start.ModelCalled,
         end.CompletedAt, end.Status, end.Provider, end.GenerationId, end.InputTokens, end.OutputTokens, end.CostUsd,
         end.CostSource, end.Refused, end.Truncated, end.CitationsValid, end.CitationsDropped, end.FirstTokenMs, end.TotalMs,
-        end.ErrorCode);
+        end.ErrorCode, end.IdsRemoved);
 }
 
 /// <summary>One UTC day's soft quota totals: CPU milliseconds and bytes sent.</summary>
@@ -112,14 +113,14 @@ public static class UsageStore
                 input_tokens = @InputTokens, output_tokens = @OutputTokens, cost_usd = @CostUsd, cost_source = @CostSource,
                 refused = @Refused, truncated = @Truncated, citations_valid = @CitationsValid,
                 citations_dropped = @CitationsDropped, first_token_ms = @FirstTokenMs, total_ms = @TotalMs,
-                error_code = @ErrorCode
+                error_code = @ErrorCode, ids_removed = @IdsRemoved
             where id = @id and client_id = @clientId
             """,
             new
             {
                 id, clientId, end.CompletedAt, end.Status, end.Provider, end.GenerationId, end.InputTokens, end.OutputTokens,
                 end.CostUsd, end.CostSource, end.Refused, end.Truncated, end.CitationsValid, end.CitationsDropped,
-                end.FirstTokenMs, end.TotalMs, end.ErrorCode,
+                end.FirstTokenMs, end.TotalMs, end.ErrorCode, end.IdsRemoved,
             },
             transaction, cancellationToken: cancellationToken));
         if (updated == 0)
@@ -156,18 +157,18 @@ public static class UsageStore
                     insert into answer_usage (
                         id, client_id, created_at, completed_at, status, search_mode, chat_model, provider, generation_id,
                         sources_sent, model_called, input_tokens, output_tokens, cost_usd, cost_source, refused, truncated,
-                        citations_valid, citations_dropped, first_token_ms, total_ms, error_code)
+                        citations_valid, citations_dropped, first_token_ms, total_ms, error_code, ids_removed)
                     values (
                         @Id, @ClientId, @CreatedAt, @CompletedAt, @Status, @SearchMode, @ChatModel, @Provider, @GenerationId,
                         @SourcesSent, @ModelCalled, @InputTokens, @OutputTokens, @CostUsd, @CostSource, @Refused, @Truncated,
-                        @CitationsValid, @CitationsDropped, @FirstTokenMs, @TotalMs, @ErrorCode)
+                        @CitationsValid, @CitationsDropped, @FirstTokenMs, @TotalMs, @ErrorCode, @IdsRemoved)
                     on conflict (id) do update set
                         completed_at = excluded.completed_at, status = excluded.status, provider = excluded.provider,
                         generation_id = excluded.generation_id, input_tokens = excluded.input_tokens,
                         output_tokens = excluded.output_tokens, cost_usd = excluded.cost_usd, cost_source = excluded.cost_source,
                         refused = excluded.refused, truncated = excluded.truncated, citations_valid = excluded.citations_valid,
                         citations_dropped = excluded.citations_dropped, first_token_ms = excluded.first_token_ms,
-                        total_ms = excluded.total_ms, error_code = excluded.error_code
+                        total_ms = excluded.total_ms, error_code = excluded.error_code, ids_removed = excluded.ids_removed
                     """,
                     row with { CreatedAt = row.CreatedAt.ToUniversalTime(), CompletedAt = row.CompletedAt.ToUniversalTime() },
                     transaction, cancellationToken: cancellationToken));
