@@ -26,3 +26,5 @@ docs/
 
 # azd environments (values and outputs per environment)
 .azure/
+.neon
+.env.local

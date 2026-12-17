@@ -108,7 +108,8 @@ ensure_app() {
   local found
   found="$(find_app "$1")"
   if [[ -z "$found" ]]; then
-    az ad app create --display-name "$1" --sign-in-audience AzureADMyOrg --query "[id, appId]" -o tsv | tr '\t' ' '
+    # A one-object query prints one value per line in tsv, so join them on one line.
+    az ad app create --display-name "$1" --sign-in-audience AzureADMyOrg --query "join(' ', [id, appId])" -o tsv
   else
     tr '\t' ' ' <<< "$found"
   fi
@@ -145,8 +146,7 @@ api_body="$(jq -n --arg app "$api_app" --arg spa "$spa_app" --arg scope "$scope_
       adminConsentDescription: "Lets the app read the PastFix usage and cost figures as the signed-in admin.",
       userConsentDisplayName: "Read the PastFix admin usage",
       userConsentDescription: "Lets the app read the PastFix usage and cost figures for you."
-    }],
-    preAuthorizedApplications: [{ appId: $spa, delegatedPermissionIds: [$scope] }]
+    }]
   },
   appRoles: [{
     id: $role, value: "PastFix.Admin", displayName: "PastFix admin", isEnabled: true,
@@ -154,6 +154,11 @@ api_body="$(jq -n --arg app "$api_app" --arg spa "$spa_app" --arg scope "$scope_
   }]
 }')"
 patch "/applications/$api_obj" "$api_body"
+# Graph refuses to pre-authorize a scope created in the same request, so the SPA is pre-authorized in a second one.
+# The whole api object again (with the scope, which now exists), so nothing in it is dropped.
+preauth_body="$(jq --arg spa "$spa_app" --arg scope "$scope_id" \
+  '{ api: (.api + { preAuthorizedApplications: [{ appId: $spa, delegatedPermissionIds: [$scope] }] }) }' <<< "$api_body")"
+patch "/applications/$api_obj" "$preauth_body"
 
 # Never shrink the list: what is registered already (e.g. the web URI from an earlier run) is kept.
 current="$(az rest --method GET --url "$graph/applications/$spa_obj?\$select=spa" --output json | jq -c '[.spa.redirectUris[]?]')"
