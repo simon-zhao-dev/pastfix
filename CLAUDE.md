@@ -152,9 +152,11 @@ changed since it. It is not to be run again for the committed model (see the rul
   recognised by that client's prefix, becomes "(ID removed)", counted) → SSE events `sources`, `delta`, `citation`,
   `usage`, then exactly one `done` (with `droppedCitations` and `removedIds`) or `error`. The finished answer's row and
   cost go into the state file **before `done` is sent**, and to Postgres at once only if Neon was touched in the last 4
-  minutes, else at the next flush: checked every minute and at startup, it runs once the oldest unflushed item is 30
-  minutes old and the last flush (`lastFlush` in the state file) was 30 minutes ago (at most 48 wakes a day; F1 unloads
-  after 20 idle minutes, so a short visit is flushed by the next start). If the state file can't be written, the answer
+  minutes, else at the next flush: checked every minute and once in the background after a start (`UsageFlusher`;
+  startup never waits for it), it runs once the oldest unflushed item is 30 minutes old and the last flush or attempt
+  (`lastFlush` in the state file, saved even when the attempt fails) was 30 minutes ago (at most 48 wakes a day; F1
+  unloads after 20 idle minutes, so a short visit is flushed shortly after the next start). Every response adds to the
+  quota counters, so any visit tends to cost one Neon wake. If the state file can't be written, the answer
   still ends with `done` and answers pause (`state-unwritable`) until a write works. A rejection after the
   allowance, or a failure before the stream, gives the allowance back. If the response ends before the stream runs, the
   endpoint finishes the usage as cancelled. Everything that can be a problem response (400, 403, 429, 503) happens
@@ -256,8 +258,9 @@ changed since it. It is not to be run again for the committed model (see the rul
   in-memory HMAC; Turnstile gets the token only, never the address; log lines are counts and reasons.
   `LoggingTests` guards this.
 - **Health, search and normal startups never touch the database** (Neon Free's 100 CU-hours a month): `/api/health` and
-  the search routes read memory; a start with a state file and a matching snapshot reads nothing. Only the first start
-  after a load, a flush, a write-through (when Neon was touched in the last 4 minutes) and the weekly touch use it.
+  the search routes read memory; a start with a state file and a matching snapshot reads nothing before serving (a
+  due flush runs after, in the background). Only the first start after a load, a flush, a write-through (when Neon was
+  touched in the last 4 minutes) and the weekly touch use it.
   `QuietDatabaseTests` checks it.
 - **The cap and pending usage live in the state file** (`State:Path`, `/home/pastfix`): every finished answer is
   written there before `done` is sent, and the database gets batches (at most every 30 minutes). Don't add a database write that

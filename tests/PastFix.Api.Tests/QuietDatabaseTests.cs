@@ -294,7 +294,10 @@ public class QuietDatabaseTests
         // The startup check is bypassed by a state file that claims the owner's login passed it.
         var (dir, logins, loadId) = await PrimedAsync();
         await CheckedAsync(dir, logins.Owner);
-        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon());
+        // Tomorrow, so the primed run's touch (at the real time) is in the past and the database counts as asleep: the
+        // answer's row waits for the flush instead of being written through. With today's noon, a run after 12:04 UTC
+        // saw a touch in the future, wrote through, and stopped the app before the flush below.
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon().AddDays(1));
         var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 10, 0.0001m), Finish("stop"));
         await using var factory = new DemoApiFactory
         {

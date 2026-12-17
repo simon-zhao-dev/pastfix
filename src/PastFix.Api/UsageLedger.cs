@@ -23,9 +23,10 @@ public enum LedgerMode
 /// row and cost go into the state file before the answer's <c>done</c> event is sent, and to the database straight away
 /// only if the database was touched in the last 4 minutes. Otherwise the row waits for a flush: once the oldest item not
 /// in the database is 30 minutes old and the last flush was 30 minutes ago (<see cref="FlushDue"/>, checked every minute
-/// and at startup, so at most 48 wakes a day). It also holds today's spend for the cap, the quota totals (every day not
-/// flushed yet) and, through <see cref="RejectionCounter"/>, the rejection counts. If the state file can't be written,
-/// answers pause (<see cref="StateUnwritable"/>) until a write works again.
+/// and once just after a start, in the background, so at most 48 wakes a day). The time of every attempt is saved, so
+/// the 30 minutes hold across restarts even after a failed one. It also holds today's spend for the cap, the quota
+/// totals (every day not flushed yet) and, through <see cref="RejectionCounter"/>, the rejection counts. If the state
+/// file can't be written, answers pause (<see cref="StateUnwritable"/>) until a write works again.
 /// </summary>
 public sealed partial class UsageLedger(
     StateDirectory directory, DatabaseActivity database, RejectionCounter rejections, TimeProvider time, ILogger<UsageLedger> logger)
@@ -417,6 +418,28 @@ public sealed partial class UsageLedger(
     }
 
     /// <summary>
+    /// The check once a start serves (run by <see cref="UsageFlusher"/>, so no request waits for it): rows an
+    /// earlier process left pending go out if startup woke the database anyway, or under the usual rule
+    /// (<see cref="FlushDue"/>). F1 unloads after 20 idle minutes, so a short visit's usage goes out shortly after the
+    /// next start. Returns whether it flushed.
+    /// </summary>
+    public async Task<bool> FlushAfterStartAsync(CancellationToken cancellationToken = default)
+    {
+        if (Mode != LedgerMode.Writable || database.Paused)
+        {
+            return false;
+        }
+
+        bool due;
+        lock (_lock)
+        {
+            due = database.IsAwake && _pending.Count > 0;
+        }
+
+        return (due || FlushDue) && await FlushAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Sends the pending rows and the changed day totals in one transaction, then removes the rows from the state file.
     /// Every part is idempotent (rows upserted by id, totals as the greatest of stored and new), so a crash between the
     /// commit and the file's rewrite can't double-count. Returns false when there was nothing to send. Throws when the
@@ -464,7 +487,17 @@ public sealed partial class UsageLedger(
             }
 
             var wakesBefore = database.Wakes;
-            await database.RunAsync((source, ct) => UsageStore.FlushAsync(source, flush, ct), cancellationToken);
+            try
+            {
+                await database.RunAsync((source, ct) => UsageStore.FlushAsync(source, flush, ct), cancellationToken);
+            }
+            catch
+            {
+                // The attempt's time goes on disk too, so a restart before the next save still waits 30 minutes.
+                await TrySaveAsync();
+                throw;
+            }
+
             var woke = database.Wakes > wakesBefore;
 
             var flushed = flush.Rows.Select(r => r.Id).ToHashSet();
@@ -527,6 +560,9 @@ public sealed partial class UsageLedger(
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
             logger.LogWarning("The database is still unreachable ({Message}); answers stay paused.", ex.Message);
+
+            // As after a failed flush: a restart still waits 30 minutes from this check.
+            await TrySaveAsync();
         }
     }
 
@@ -601,11 +637,12 @@ public sealed class CapReservation(Action release)
 /// The ledger's timers: the counters are saved at most every 60 seconds when they changed (or the last write failed),
 /// and every minute <see cref="UsageLedger.FlushIfDueAsync"/> flushes once the oldest unflushed item is 30 minutes old
 /// and the last flush was 30 minutes ago (at most 48 wakes a day). The minute tick matters because F1 unloads the app
-/// after 20 idle minutes, so a 30 minute timer would rarely fire; startup runs the same check. While answers are paused
-/// because the database couldn't be reached, the check tries to reach it every 30 minutes instead. At shutdown, if a
-/// shutdown hook runs, the state file is written once more; nothing depends on it.
+/// after 20 idle minutes, so a 30 minute timer would rarely fire. Once the app serves, the same check runs once
+/// (<see cref="UsageLedger.FlushAfterStartAsync"/>), in the background, so a cold start never waits for Neon to wake.
+/// While answers are paused because the database couldn't be reached, the check tries to reach it every 30 minutes
+/// instead. At shutdown, if a shutdown hook runs, the state file is written once more; nothing depends on it.
 /// </summary>
-public sealed class UsageFlusher(UsageLedger ledger, TimeProvider time, ILogger<UsageFlusher> logger)
+public sealed class UsageFlusher(UsageLedger ledger, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<UsageFlusher> logger)
     : BackgroundService
 {
     public static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(60);
@@ -622,6 +659,7 @@ public sealed class UsageFlusher(UsageLedger ledger, TimeProvider time, ILogger<
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(
+            AfterStartAsync(stoppingToken),
             Every(SaveEvery, ledger.SaveCountersIfChangedAsync, "save the counters", stoppingToken),
             Every(CheckEvery, () => ledger.FlushIfDueAsync(stoppingToken), "flush the usage", stoppingToken));
 
@@ -646,6 +684,39 @@ public sealed class UsageFlusher(UsageLedger ledger, TimeProvider time, ILogger<
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Could not write the state file at shutdown; the last write stands.");
+        }
+    }
+
+    // Waits until the app serves, then runs the startup flush check once. A failure is logged and never stops the app
+    // (except a privileged login, which stops it anyway); the attempt counts, so the minute check waits 30 minutes.
+    private async Task AfterStartAsync(CancellationToken stoppingToken)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (lifetime.ApplicationStarted.Register(() => started.TrySetResult()))
+        using (stoppingToken.Register(() => started.TrySetCanceled(stoppingToken)))
+        {
+            try
+            {
+                await started.Task;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await ledger.FlushAfterStartAsync(stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested && ex is not PrivilegedLoginException)
+        {
+            logger.LogWarning("Could not flush the pending usage after startup ({Message}); the minute check tries again in {Period}.",
+                ex.Message, FlushEvery);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
         }
     }
 

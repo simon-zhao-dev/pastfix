@@ -32,6 +32,12 @@ public sealed class DemoApiFactory : ApiFactory
     /// <summary>The API's connection string instead of the app login's: for a database that can't be reached.</summary>
     public string? AppConnectionString { get; init; }
 
+    /// <summary>
+    /// Runs before each new physical connection the API opens: a test can hold a database call (await a task) or make
+    /// it fail (throw), as a slow or unreachable Neon would.
+    /// </summary>
+    public Func<Task>? BeforeConnect { get; init; }
+
     /// <summary>Connections the API opened to the database (physical ones; a pooled connection counts once).</summary>
     public int Connections => Volatile.Read(ref _connections);
 
@@ -84,7 +90,7 @@ public sealed class DemoApiFactory : ApiFactory
                 _ =>
                 {
                     Interlocked.Increment(ref _connections);
-                    return Task.CompletedTask;
+                    return BeforeConnect?.Invoke() ?? Task.CompletedTask;
                 });
             return builder.Build();
         });

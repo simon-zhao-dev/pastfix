@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Npgsql;
 using PastFix.Api;
 using PastFix.Assistant;
 using PastFix.TestSupport;
@@ -123,7 +124,8 @@ public class UsageLedgerTests
     [Fact]
     public async Task Short_visit_is_flushed_by_the_next_start_once_it_is_30_minutes_old()
     {
-        // F1 unloads after 20 idle minutes, so a short visit never reaches a 30 minute tick: the next start flushes it.
+        // F1 unloads after 20 idle minutes, so a short visit never reaches a 30 minute tick: the next start flushes it,
+        // in the background once it serves.
         var dir = DemoApiFactory.NewStateDir();
         var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
         var time = new FakeTimeProvider(Noon());
@@ -154,6 +156,7 @@ public class UsageLedgerTests
         await later.InitializeAsync();
         later.CreateClient();
 
+        Assert.True(await Eventually(async () => (await StateFile.ReadAsync(dir))!.Pending.Count == 0));
         Assert.Equal("completed", Assert.Single(await UsageRowsAsync(later)).Status);
         Assert.Empty(later.Ledger.Pending);
         var state = (await StateFile.ReadAsync(dir))!;
@@ -189,6 +192,81 @@ public class UsageLedgerTests
 
         Assert.Equal(0, restarted.Connections);
         Assert.Single(restarted.Ledger.Pending);
+    }
+
+    [Fact]
+    public async Task Cold_start_serves_without_waiting_for_the_startup_flush()
+    {
+        // The flush a start finds due runs once the app serves: the visitor whose request started the app never waits
+        // for Neon to wake.
+        var (dir, logins, loadId) = await VisitThatLeavesARowAsync();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var later = new DemoApiFactory
+        {
+            StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(Noon().AddHours(3)),
+            BeforeConnect = async () =>
+            {
+                reached.TrySetResult();
+                await release.Task;
+            }
+        };
+        await later.InitializeAsync();
+        try
+        {
+            // Startup that waited for the flush would never finish while the flush's database call is held.
+            var health = await Task.Run(() => later.CreateClient().GetAsync("/api/health")).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Single(later.Ledger.Pending);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Assert.True(await Eventually(async () => (await UsageRowsAsync(later)).Count == 1));
+        Assert.True(await Eventually(async () => (await StateFile.ReadAsync(dir))!.Pending.Count == 0));
+    }
+
+    [Fact]
+    public async Task Failed_flush_holds_off_the_next_one_for_30_minutes_even_across_a_restart()
+    {
+        var (dir, logins, loadId) = await VisitThatLeavesARowAsync();
+        var attempt = Noon().AddHours(3);
+        string crashed;
+        await using (var failing = new DemoApiFactory
+        {
+            StateDir = dir, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(attempt),
+            BeforeConnect = () => throw new NpgsqlException("The database can't be reached (test).")
+        })
+        {
+            await failing.InitializeAsync();
+            failing.CreateClient();
+
+            // The attempt's time is on disk at once, not only at the next save or at shutdown...
+            Assert.True(await Eventually(async () => (await StateFile.ReadAsync(dir))!.LastFlush == attempt));
+            Assert.Single(failing.Ledger.Pending);
+
+            // ...so a process that dies here, before any shutdown hook, leaves it behind.
+            crashed = DemoApiFactory.CopyStateDir(dir);
+        }
+
+        // 20 minutes after the failed attempt: the restart leaves the row alone.
+        await using (var soon = new DemoApiFactory { StateDir = crashed, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(attempt.AddMinutes(20)) })
+        {
+            await soon.InitializeAsync();
+            await soon.CreateClient().GetAsync("/api/health");
+            await Task.Delay(500);
+            Assert.Equal(0, soon.Connections);
+            Assert.Single(soon.Ledger.Pending);
+        }
+
+        // 30 minutes after it: the next start flushes.
+        await using var later = new DemoApiFactory { StateDir = crashed, Logins = logins, LoadId = loadId, Time = new FakeTimeProvider(attempt.AddMinutes(30)) };
+        await later.InitializeAsync();
+        later.CreateClient();
+        Assert.True(await Eventually(async () => (await UsageRowsAsync(later)).Count == 1));
     }
 
     [Fact]
@@ -358,7 +436,8 @@ public class UsageLedgerTests
         await restarted.InitializeAsync();
         restarted.CreateClient();
 
-        // The restart read the database (no PASTFIX_LOAD_ID), so it was awake and the row went out at once.
+        // The restart read the database (no PASTFIX_LOAD_ID), so it was awake and the row went out once the app served.
+        Assert.True(await Eventually(() => Task.FromResult(restarted.Ledger.Pending.Count == 0)));
         var row = Assert.Single(await UsageRowsAsync(restarted));
         Assert.Equal(("dental-clinic", "completed", 0.0002m), (row.ClientId, row.Status, row.CostUsd));
         Assert.Equal(0.0002m, restarted.Ledger.SpentToday);
@@ -398,7 +477,7 @@ public class UsageLedgerTests
         await restarted.InitializeAsync();
         restarted.CreateClient();
 
-        Assert.Empty(restarted.Ledger.Pending);
+        Assert.True(await Eventually(() => Task.FromResult(restarted.Ledger.Pending.Count == 0)));
         Assert.False(await restarted.Ledger.FlushAsync());
         Assert.Equal((1L, 0.0002m, 41200L, 9120000L, 2), await DemoApiFactory.TotalsAsync(logins));
     }
@@ -429,6 +508,21 @@ public class UsageLedgerTests
         {
             Assert.DoesNotContain(secret, text, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    // A visit at noon whose answer finishes while the database sleeps: the row is left pending in the state file.
+    private static async Task<(string Dir, DatabaseLogins Logins, Guid LoadId)> VisitThatLeavesARowAsync()
+    {
+        var dir = DemoApiFactory.NewStateDir();
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 20, 0.0002m), Finish("stop"));
+        var time = new FakeTimeProvider(Noon());
+        await using var visit = new DemoApiFactory { StateDir = dir, ScriptedChat = chat, Time = time };
+        await visit.InitializeAsync();
+        var http = visit.CreateClient();
+        Asleep(time);
+        await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+        Assert.Empty(await UsageRowsAsync(visit));
+        return (dir, visit.DatabaseLogins, await visit.DatabaseLoadIdAsync());
     }
 
     // Advances fake time a minute at a time, so each minute tick of the flusher runs and settles.

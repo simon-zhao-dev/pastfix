@@ -78,19 +78,25 @@ What the free tiers cost in behaviour:
   a "waking up" state. Measured median cold start: `<cold start seconds, from measure-cold-start.sh>`.
 - **Neon Free has 100 CU-hours a month** (compute size times hours running; at a pinned 0.25 CU that is 400 hours
   awake). Neon stays awake for 5 minutes after every query, so a database touched on every answer could use the month
-  up, and then it is suspended until the next month. So **neither answers nor startups wake Neon**, and health and
-  search never touch the database:
+  up, and then it is suspended until the next month. So **answers don't wake Neon and startups don't wait for it**,
+  and health and search never touch the database:
   - a small state file under `/home` holds today's spend, the quota counters and rejection counts (and earlier
     days' until they are flushed), the unsaved usage rows, the time of the last flush and today's Neon wake count. It
     is written atomically after every answer and before the answer's `done` event, and read at startup, so a restart
     keeps the daily cap. If it can't be written, answers pause (`state-unwritable`) until a write works again;
-  - usage rows go to Neon straight away only if it was touched in the last 4 minutes. Otherwise they wait until the
-    oldest unflushed item is 30 minutes old and the last flush was 30 minutes ago, checked every minute and at
-    startup: the app unloads after 20 idle minutes, so a short visit's usage goes out with the next start. At most 48
-    flushes a day;
+  - usage rows go to Neon straight away only if it was touched in the last 4 minutes. Otherwise they are saved by a
+    flush once the oldest unflushed item is 30 minutes old and the last flush (or failed attempt; its time is saved
+    at once) was 30 minutes ago. The rule is checked every minute, and once just after a start in the background, so
+    no request waits for it: the app unloads after 20 idle minutes, so a short visit's usage goes out shortly after
+    the next start. At most 48 flushes a day;
+  - every response, `/api/health` included, adds to the quota counters, so any visit leaves something unflushed and
+    tends to cost one Neon wake (by the minute check if the app stays up 30 minutes, else shortly after the next
+    start), still at most 48 a UTC day;
   - startup reads the knowledge base from a snapshot on `/home`, keyed by the app setting `PASTFIX_LOAD_ID` that the
-    load workflow sets; it touches Neon only on the first start after a load, and once a week if nothing else did.
-  Worst case: about 31 CU-hours a month (plan estimate); measured: `<measured CU-hours, from the Neon console>`.
+    load workflow sets. It reads Neon itself only on the first start after a load, and touches it once a week if
+    nothing else did; the usage flush above runs after the app is serving, so a cold start never waits for Neon.
+  Worst case (a flush every 30 minutes all day): about 31 CU-hours a month (plan estimate); measured: `<measured
+  CU-hours, from the Neon console>`.
 - **Neon Free projects may be deleted after long inactivity.** Neon's regions page says Free projects inactive for
   90 days or more are subject to deletion as of October 5, 2026, while its FAQ says Neon doesn't pause projects for
   inactivity. They conflict, so this project treats it as a real risk (check Neon's current terms). The weekly `keepalive.yml` workflow calls `GET /api/clients`, which starts the app, and
@@ -569,6 +575,9 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
   figure with the `BytesSent` metric and adjust the 80% line if needed.
 - **Overlapping containers during a restart** may both write `state.json` for a moment (the last writer wins, so a
   few seconds of counts can be lost). Observe it in the restart and deploy checks.
+- **Neon wakes per day versus visits** (today's count is in `GET /api/admin/usage`): each visit is expected to cost
+  about one wake. Check also whether App Service's health-check pings keep F1 loaded: if they do, the minute check
+  flushes every 30 minutes all day (48 wakes, the worst case above).
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
 `cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API) and

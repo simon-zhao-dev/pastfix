@@ -226,20 +226,8 @@ public static partial class KnowledgeBaseStartup
         // So the next start finds today's spend (and the touch) without the database. A failure pauses answers.
         await ledger.TrySaveAsync();
 
-        // Rows an earlier process left pending go out now if startup woke the database anyway, or if they have waited 30
-        // minutes and the last flush was 30 minutes ago: F1 unloads after 20 idle minutes, so a short visit's usage is
-        // flushed by the next start.
-        if (ledger.Mode == LedgerMode.Writable && !database.Paused && ((database.IsAwake && ledger.Pending.Count > 0) || ledger.FlushDue))
-        {
-            try
-            {
-                await ledger.FlushAsync(cancellationToken);
-            }
-            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
-            {
-                app.Logger.LogWarning("Could not flush the pending usage at startup ({Message}); the next flush will.", ex.Message);
-            }
-        }
+        // Rows an earlier process left pending are not flushed here: UsageFlusher checks once the app serves
+        // (UsageLedger.FlushAfterStartAsync), so a cold start never waits for Neon to wake.
 
         var holder = app.Services.GetRequiredService<Holder>();
         // Keyword is always built (it ignores vectors), so it works while the embedding service is down.
