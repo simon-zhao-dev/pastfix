@@ -59,5 +59,6 @@ public static class HostingSetup
         }
 
         app.UseMiddleware<SecurityHeaders>();
+        app.UseMiddleware<QuotaCounting>();
     }
 }

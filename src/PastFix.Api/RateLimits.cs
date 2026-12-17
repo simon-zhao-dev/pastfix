@@ -10,6 +10,12 @@ public sealed class LimitSettings
     public int HybridPerHour { get; init; } = 60;
     public int RequestsPerMinute { get; init; } = 60;
     public int RequestsPerHour { get; init; } = 600;
+
+    /// <summary>App Service F1's daily CPU quota in seconds (60 minutes); the soft quota guard acts at 80%.</summary>
+    public int CpuSecondsPerDay { get; init; } = 3600;
+
+    /// <summary>App Service F1's daily outbound data quota in bytes (165 MB); the soft quota guard acts at 80%.</summary>
+    public long BytesOutPerDay { get; init; } = 165_000_000;
 }
 
 /// <summary>Why a request was turned away. The values are the problem type suffixes.</summary>
@@ -20,6 +26,7 @@ public static class RejectionReasons
     public const string HybridLimit = "hybrid-limit";
     public const string RequestLimit = "request-limit";
     public const string DailyCap = "daily-cap";
+    public const string DailyQuota = "daily-quota";
 
     public static string TypeUri(string reason) => $"urn:pastfix:problem:{reason}";
 }
@@ -293,6 +300,8 @@ public static class RateLimitSetup
         services.AddSingleton(sp => sp.GetRequiredService<IConfiguration>().GetSection(LimitSettings.SectionName).Get<LimitSettings>()
             ?? new LimitSettings());
         services.AddSingleton<RejectionCounter>();
+        services.AddSingleton<QuotaMeter>(sp => new QuotaMeter(sp.GetRequiredService<UsageLedger>()));
+        services.AddSingleton<QuotaGuard>();
         services.AddSingleton<RateLimits>();
         return services;
     }

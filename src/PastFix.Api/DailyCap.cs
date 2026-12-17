@@ -34,6 +34,7 @@ public static class PauseReasons
     public const string DailyCap = RejectionReasons.DailyCap;
     public const string DatabasePaused = "database-paused";
     public const string UpdatePending = "update-pending";
+    public const string DailyQuota = RejectionReasons.DailyQuota;
 }
 
 /// <summary>A pause, for /api/health and the answer route. <paramref name="Until"/> is null when the end isn't known.</summary>

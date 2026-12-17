@@ -87,7 +87,7 @@ public static class AnswerEndpoints
     {
         app.MapPost("/api/clients/{clientId}/answers", async (
             HttpContext http, SearchModes modes, AnswerAvailability availability, AnswerPauses pauses, DailyCap cap,
-            RateLimits limits, TimeProvider time, string clientId, AnswerRequest? body) =>
+            RateLimits limits, QuotaGuard quota, TimeProvider time, string clientId, AnswerRequest? body) =>
         {
             // 1. The body.
             var badMode = BadMode(body?.Mode, out var requested);
@@ -113,8 +113,14 @@ public static class AnswerEndpoints
             // The mode's knowledge base: hybrid on a keyword server is a 400, so it comes before the limits.
             var knowledgeBase = modes.For(requested);
 
+            // 4. The soft quota guard, so a rejection here doesn't spend the visitor's allowance.
+            if (quota.Reject(http) is { } resting)
+            {
+                return resting;
+            }
+
             // 6. The visitor's hourly allowance, then 7. a free answer slot. Only requests that passed every check above
-            // use them. (The quota guard and the Turnstile token slot in before these.)
+            // use them. (The Turnstile token slots in before these.)
             if (limits.HitAnswerLimit(http, out var allowance) is { } limited)
             {
                 return limited;
