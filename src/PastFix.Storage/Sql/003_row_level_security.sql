@@ -58,15 +58,17 @@ create policy answer_usage_update on answer_usage for update to pastfix_app
     with check (client_id = current_setting('pastfix.client_id', true));
 
 -- Security definer functions: the only way pastfix_app sees usage across clients. Counts and sums only, never text.
+-- They run as the owner, so pg_temp is searched last and every table is schema-qualified: a caller's temp table
+-- can't stand in for a real one.
 
 -- Known cost of rows created since `since`, plus `reserve_per_running` for each of them still 'started' (the cap).
 create function usage_cost_since(since timestamptz, reserve_per_running numeric)
 returns numeric
 language sql stable security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog, public, pg_temp
 as $$
     select coalesce(sum(cost_usd), 0) + reserve_per_running * count(*) filter (where status = 'started')
-    from answer_usage
+    from public.answer_usage
     where created_at >= since
 $$;
 
@@ -74,10 +76,10 @@ $$;
 create function cancel_abandoned_answers(older_than timestamptz, now timestamptz)
 returns int
 language sql volatile security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog, public, pg_temp
 as $$
     with swept as (
-        update answer_usage set status = 'cancelled', completed_at = now, error_code = 'abandoned'
+        update public.answer_usage set status = 'cancelled', completed_at = now, error_code = 'abandoned'
         where status = 'started' and created_at < older_than
         returning 1
     )
@@ -106,7 +108,7 @@ returns table (
     total_p95         double precision
 )
 language sql stable security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog, public, pg_temp
 as $$
     select (u.created_at at time zone 'UTC')::date,
            u.client_id,
@@ -125,7 +127,7 @@ as $$
            percentile_cont(0.95) within group (order by u.first_token_ms) filter (where u.status = 'completed'),
            percentile_cont(0.5) within group (order by u.total_ms) filter (where u.status = 'completed'),
            percentile_cont(0.95) within group (order by u.total_ms) filter (where u.status = 'completed')
-    from answer_usage u
+    from public.answer_usage u
     where u.created_at >= (from_day::timestamp at time zone 'UTC')
       and u.created_at < ((to_day + 1)::timestamp at time zone 'UTC')
     group by 1, 2, 3
@@ -137,11 +139,11 @@ $$;
 create function startup_state(today date)
 returns table (load_id uuid, schema_version int, cost_usd numeric)
 language sql stable security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog, public, pg_temp
 as $$
-    select (select d.load_id from data_loads d order by d.loaded_at desc limit 1),
-           (select max(v.version) from schema_version v),
-           (select coalesce(sum(u.cost_usd), 0) from answer_usage u
+    select (select d.load_id from public.data_loads d order by d.loaded_at desc limit 1),
+           (select max(v.version) from public.schema_version v),
+           (select coalesce(sum(u.cost_usd), 0) from public.answer_usage u
             where u.created_at >= (today::timestamp at time zone 'UTC')
               and u.created_at < ((today + 1)::timestamp at time zone 'UTC'))
 $$;

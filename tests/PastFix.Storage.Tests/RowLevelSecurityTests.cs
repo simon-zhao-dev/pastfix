@@ -253,6 +253,42 @@ public class RowLevelSecurityTests(LoadedDatabase db) : IClassFixture<LoadedData
     }
 
     [Fact]
+    public async Task Temp_tables_cannot_shadow_the_tables_the_functions_read()
+    {
+        await using var usage = await UsageDatabase.CreateAsync();
+        var day = DateOnly.FromDateTime(Noon.UtcDateTime);
+        var start = Start("dental-clinic");
+        await UsageStore.StartAsync(usage.App, start);
+        await UsageStore.FinishAsync(usage.App, start.Id, "dental-clinic", End(0.5m));
+
+        // One connection: temp tables live in its session. Without pg_temp last in the functions' search_path, the
+        // owner-privileged functions would read these fakes instead of the real tables.
+        await using var connection = await usage.App.OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            """
+            create temp table answer_usage (created_at timestamptz, cost_usd numeric, status text, client_id text,
+                search_mode text, refused boolean, error_code text, input_tokens int, output_tokens int,
+                first_token_ms int, total_ms int, completed_at timestamptz);
+            insert into answer_usage (created_at, cost_usd, status, client_id, search_mode)
+                values (@Noon, 1000, 'started', 'law-office', 'keyword');
+            create temp table data_loads (load_id uuid, loaded_at timestamptz, data_sha256 text);
+            insert into data_loads values (gen_random_uuid(), now(), 'fake');
+            """,
+            new { Noon });
+
+        var midnight = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        Assert.Equal(0.5m, await connection.ExecuteScalarAsync<decimal>(
+            "select usage_cost_since(@midnight, 0.01)", new { midnight }));
+        var state = await connection.QuerySingleAsync<(Guid? LoadId, decimal CostUsd)>(
+            "select load_id, cost_usd from startup_state(@day)", new { day });
+        Assert.Equal((null, 0.5m), state);
+        Assert.Equal(new[] { "dental-clinic" }, (await connection.QueryAsync<string>(
+            "select client_id from usage_report(@day, @day)", new { day })).ToList());
+        Assert.Equal(0, await connection.ExecuteScalarAsync<int>(
+            "select cancel_abandoned_answers(@later, @later)", new { later = Noon.AddDays(1) }));
+    }
+
+    [Fact]
     public async Task Keyword_rankings_read_as_the_app_role_match_the_snapshot()
     {
         var kb = KnowledgeBase.Build(await KnowledgeStore.ReadAsync(db.AppDataSource, model: null));
