@@ -27,6 +27,8 @@ public static class RejectionReasons
     public const string RequestLimit = "request-limit";
     public const string DailyCap = "daily-cap";
     public const string DailyQuota = "daily-quota";
+    public const string Challenge = "challenge";
+    public const string ChallengeUnavailable = "challenge-unavailable";
 
     public static string TypeUri(string reason) => $"urn:pastfix:problem:{reason}";
 }

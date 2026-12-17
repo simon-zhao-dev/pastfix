@@ -16,6 +16,7 @@ const health: HealthResponse = {
   answers: true,
   pausedUntil: null,
   pauseReason: null,
+  challenge: false,
 };
 
 async function openChat() {

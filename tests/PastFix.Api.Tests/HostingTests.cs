@@ -170,13 +170,14 @@ public class HostingTests
         using var request = new HttpRequestMessage(HttpMethod.Options, "/api/clients/dental-clinic/answers");
         request.Headers.Add("Origin", "https://app.example");
         request.Headers.Add("Access-Control-Request-Method", "POST");
-        request.Headers.Add("Access-Control-Request-Headers", "authorization, content-type");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization, content-type, x-turnstile-token");
         var response = await http.SendAsync(request);
 
         Assert.True(response.IsSuccessStatusCode);
         var allowed = Single(response, "Access-Control-Allow-Headers").ToLowerInvariant();
         Assert.Contains("authorization", allowed);
         Assert.Contains("content-type", allowed);
+        Assert.Contains("x-turnstile-token", allowed);
         Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
     }
 

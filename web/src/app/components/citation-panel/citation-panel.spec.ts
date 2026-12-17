@@ -135,7 +135,7 @@ describe('CitationPanel in the chat page', () => {
     ];
     const health: HealthResponse = {
       status: 'ok', clients: 2, searchMode: 'keyword', searchModes: ['keyword', 'hybrid'], embeddingModel: null, answers: true,
-      pausedUntil: null, pauseReason: null,
+      pausedUntil: null, pauseReason: null, challenge: false,
     };
     http.expectOne('/api/health').flush(health);
     harness.detectChanges();

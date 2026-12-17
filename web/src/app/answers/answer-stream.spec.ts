@@ -109,4 +109,17 @@ describe('readAnswer', () => {
     await iterator.return(undefined);
     expect(cancelled).toBe(true); // closing the iterator cancels the body, which closes the connection
   });
+
+  it('sends the Turnstile token as a header, and no header without one', async () => {
+    const seen: RequestInit[] = [];
+    const fetchImpl: typeof fetch = (_input, init) => {
+      seen.push(init!);
+      return Promise.resolve(new Response('event: done\ndata: {"type":"done"}\n\n', { status: 200 }));
+    };
+    const signal = new AbortController().signal;
+    for await (const _ of readAnswer('c', 'q', 'keyword', signal, fetchImpl, 'tok')) void _;
+    for await (const _ of readAnswer('c', 'q', 'keyword', signal, fetchImpl)) void _;
+    expect((seen[0].headers as Record<string, string>)['X-Turnstile-Token']).toBe('tok');
+    expect(seen[1].headers).not.toHaveProperty('X-Turnstile-Token');
+  });
 });

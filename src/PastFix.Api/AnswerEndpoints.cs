@@ -87,7 +87,7 @@ public static class AnswerEndpoints
     {
         app.MapPost("/api/clients/{clientId}/answers", async (
             HttpContext http, SearchModes modes, AnswerAvailability availability, AnswerPauses pauses, DailyCap cap,
-            RateLimits limits, QuotaGuard quota, TimeProvider time, string clientId, AnswerRequest? body) =>
+            RateLimits limits, QuotaGuard quota, TurnstileOptions turnstile, TurnstileVerifier verifier, TimeProvider time, string clientId, AnswerRequest? body) =>
         {
             // 1. The body.
             var badMode = BadMode(body?.Mode, out var requested);
@@ -119,8 +119,14 @@ public static class AnswerEndpoints
                 return resting;
             }
 
+            // 5. The Turnstile token: a failed one spends no allowance, and a missing one makes no outbound call.
+            if (await TurnstileSetup.CheckAsync(http, turnstile, verifier, limits.Rejections) is { } challenge)
+            {
+                return challenge;
+            }
+
             // 6. The visitor's hourly allowance, then 7. a free answer slot. Only requests that passed every check above
-            // use them. (The Turnstile token slots in before these.)
+            // use them.
             if (limits.HitAnswerLimit(http, out var allowance) is { } limited)
             {
                 return limited;
@@ -178,6 +184,7 @@ public static class AnswerEndpoints
         .Accepts<AnswerRequest>("application/json")
         .Produces<AnswerEvent>(StatusCodes.Status200OK, "text/event-stream")
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 

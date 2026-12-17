@@ -15,6 +15,8 @@ export interface RuntimeConfig {
   coldStartSeconds: number | null;
   /** Null when the admin page is off. */
   admin: AdminConfig | null;
+  /** The Turnstile widget's site key (not secret), or null: no widget is shown and its script is never loaded. */
+  turnstileSiteKey: string | null;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
@@ -27,7 +29,7 @@ function parseAdmin(value: unknown): AdminConfig | null {
     : null;
 }
 
-let current: RuntimeConfig = { apiBaseUrl: '', coldStartSeconds: null, admin: null };
+let current: RuntimeConfig = { apiBaseUrl: '', coldStartSeconds: null, admin: null, turnstileSiteKey: null };
 
 export const runtimeConfig = (): RuntimeConfig => current;
 
@@ -44,6 +46,7 @@ export async function loadRuntimeConfig(fetchImpl: typeof fetch = (input, init) 
         apiBaseUrl: typeof loaded.apiBaseUrl === 'string' ? loaded.apiBaseUrl.replace(/\/+$/, '') : '',
         coldStartSeconds: typeof loaded.coldStartSeconds === 'number' ? loaded.coldStartSeconds : null,
         admin: parseAdmin(loaded.admin),
+        turnstileSiteKey: text(loaded.turnstileSiteKey) ? loaded.turnstileSiteKey : null,
       };
     }
   } catch {

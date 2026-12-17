@@ -4,6 +4,7 @@ import type { SearchMode } from '../api/api-client';
 import { ChatStore } from './chat.store';
 import { ApiStatusStore } from './api-status.store';
 import { SessionStore } from './session.store';
+import { ChallengeStore } from './challenge.store';
 
 const doneEvent = { type: 'done', refused: false, truncated: false, droppedCitations: 1, firstTokenMs: 1, totalMs: 2 };
 const sourcesEvent = {
@@ -20,9 +21,10 @@ function sse(...events: object[]): string {
 const notePause = vi.fn();
 const clearPause = vi.fn();
 
-function setup(mode: SearchMode = 'keyword') {
+function setup(mode: SearchMode = 'keyword', challenge?: object) {
   TestBed.configureTestingModule({
     providers: [
+      ...(challenge ? [{ provide: ChallengeStore, useValue: challenge }] : []),
       provideHttpClient(),
       ChatStore,
       { provide: SessionStore, useValue: { searchMode: () => mode } },
@@ -232,6 +234,80 @@ describe('ChatStore', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('Turnstile', () => {
+    const challengeFake = (token: string | null) => ({
+      token: () => token,
+      pending: () => false,
+      reset: vi.fn(),
+    });
+
+    it('sends the token as the X-Turnstile-Token header', async () => {
+      fetchSpy.mockResolvedValue(new Response(sse(sourcesEvent, doneEvent)));
+      const challenge = challengeFake('tok-1');
+      const store = setup('keyword', challenge);
+      await store.ask('How?');
+      const headers = fetchSpy.mock.calls[0][1]?.headers as Record<string, string>;
+      expect(headers['X-Turnstile-Token']).toBe('tok-1');
+    });
+
+    it('sends no header when no check is needed', async () => {
+      fetchSpy.mockResolvedValue(new Response(sse(sourcesEvent, doneEvent)));
+      const store = setup('keyword', challengeFake(null));
+      await store.ask('How?');
+      const headers = fetchSpy.mock.calls[0][1]?.headers as Record<string, string>;
+      expect(headers).not.toHaveProperty('X-Turnstile-Token');
+    });
+
+    it('resets the widget after done and after an error', async () => {
+      const challenge = challengeFake('tok');
+      const store = setup('keyword', challenge);
+      fetchSpy.mockResolvedValueOnce(new Response(sse(sourcesEvent, doneEvent)));
+      await store.ask('one');
+      expect(challenge.reset).toHaveBeenCalledTimes(1);
+
+      fetchSpy.mockResolvedValueOnce(new Response(sse({ type: 'error', code: 'timeout', message: 'Too slow.' })));
+      await store.ask('two');
+      expect(challenge.reset).toHaveBeenCalledTimes(2);
+
+      fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await store.ask('three');
+      expect(challenge.reset).toHaveBeenCalledTimes(3);
+    });
+
+    it('shows the 403 challenge message and resets', async () => {
+      const challenge = challengeFake('tok');
+      fetchSpy.mockResolvedValue(
+        new Response(
+          JSON.stringify({ type: 'urn:pastfix:problem:challenge', detail: 'Please complete the check and ask again' }),
+          { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      );
+      const store = setup('keyword', challenge);
+      await store.ask('q');
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: 'Please complete the check and ask again' });
+      expect(challenge.reset).toHaveBeenCalled();
+    });
+
+    it('offers keyword results when the bot check cannot be reached', async () => {
+      fetchSpy.mockResolvedValue(
+        new Response(JSON.stringify({ type: 'urn:pastfix:problem:challenge-unavailable', detail: 'No bot check.' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/problem+json' },
+        }),
+      );
+      const store = setup('keyword', challengeFake('tok'));
+      await store.ask('q');
+      expect(store.current()).toMatchObject({ status: 'error', errorMessage: 'No bot check.', searchInstead: true });
+    });
+
+    it('does not ask while the check has no token yet', async () => {
+      const store = setup('keyword', { ...challengeFake(null), pending: () => true });
+      await store.ask('q');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(store.turns()).toEqual([]);
     });
   });
 });

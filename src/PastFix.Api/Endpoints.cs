@@ -13,11 +13,11 @@ public static class Endpoints
         var api = app.MapGroup("/api");
 
         // In memory only: health never touches the database, so polling it never wakes Neon.
-        api.MapGet("/health", (SearchModes modes, SearchStatus status, AnswerAvailability answers, AnswerPauses pauses, QuotaGuard quota) =>
+        api.MapGet("/health", (SearchModes modes, SearchStatus status, AnswerAvailability answers, AnswerPauses pauses, QuotaGuard quota, TurnstileOptions turnstile) =>
         {
             var pause = quota.Current() ?? pauses.Current();
             return Results.Ok(new HealthResponse("ok", modes.For(null).Clients.Count, Name(status.Mode), status.EmbeddingModel,
-                modes.Available.Select(Name).ToList(), answers.Enabled && pause is null, pause?.Until, pause?.Reason));
+                modes.Available.Select(Name).ToList(), answers.Enabled && pause is null, pause?.Until, pause?.Reason, turnstile.Enabled));
         })
         .Produces<HealthResponse>();
 
@@ -82,8 +82,8 @@ public static class Endpoints
 /// SearchMode is the default mode; SearchModes lists every mode a request can choose. EmbeddingModel is null in
 /// keyword mode. Answers is false when the server has no chat model or no OpenRouter key, or while answers are paused.
 /// PauseReason says why they are paused (daily-cap, daily-quota, update-pending or database-paused; null when they aren't), and
-/// PausedUntil when the pause ends (00:00 UTC for the daily cap; null when not known).
+/// Challenge is true when answers need a Turnstile token (the browser then shows the widget). PausedUntil when the pause ends (00:00 UTC for the daily cap; null when not known).
 /// </summary>
 public sealed record HealthResponse(
     string Status, int Clients, string SearchMode, string? EmbeddingModel, IReadOnlyList<string> SearchModes, bool Answers,
-    DateTimeOffset? PausedUntil, string? PauseReason);
+    DateTimeOffset? PausedUntil, string? PauseReason, bool Challenge);

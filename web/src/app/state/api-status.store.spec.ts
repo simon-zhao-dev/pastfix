@@ -13,6 +13,7 @@ export const healthy: HealthResponse = {
   answers: true,
   pausedUntil: null,
   pauseReason: null,
+  challenge: false,
 };
 
 const problemHeaders = { 'Content-Type': 'application/problem+json', 'Retry-After': '3600' };

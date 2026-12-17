@@ -19,6 +19,7 @@ const health: HealthResponse = {
   answers: false,
   pausedUntil: null,
   pauseReason: null,
+  challenge: false,
 };
 
 async function openPicker() {

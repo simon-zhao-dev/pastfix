@@ -31,10 +31,16 @@ export async function* readAnswer(
   mode: SearchMode,
   signal: AbortSignal,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  /** The Turnstile token, sent as `X-Turnstile-Token` when the server asks for one. */
+  challengeToken: string | null = null,
 ): AsyncGenerator<AnswerEvent> {
   const response = await fetchImpl(apiUrl('/api/clients/{clientId}/answers', { clientId }), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(challengeToken ? { 'X-Turnstile-Token': challengeToken } : {}),
+    },
     body: JSON.stringify({ question, mode }),
     signal,
   });

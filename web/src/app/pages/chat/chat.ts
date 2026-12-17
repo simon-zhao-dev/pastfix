@@ -4,9 +4,11 @@ import type { SourceRef } from '../../api/api-client';
 import { AnswerView } from '../../components/answer-view/answer-view';
 import { CitationPanel } from '../../components/citation-panel/citation-panel';
 import { Composer } from '../../components/composer/composer';
+import { Turnstile } from '../../components/turnstile/turnstile.component';
 import { pauseMessage } from '../../components/wake-banner/wake-banner';
 import { SearchModeToggle } from '../../components/search-mode-toggle/search-mode-toggle';
 import { ApiStatusStore } from '../../state/api-status.store';
+import { ChallengeStore } from '../../state/challenge.store';
 import { ChatStore } from '../../state/chat.store';
 import { SessionStore } from '../../state/session.store';
 
@@ -15,7 +17,7 @@ const NO_ANSWERS = 'Answers are unavailable on this server (no OpenRouter key). 
 /** Ask about one client. The store is this page's own, so another client starts from an empty chat. */
 @Component({
   selector: 'app-chat-page',
-  imports: [RouterLink, AnswerView, CitationPanel, Composer, SearchModeToggle],
+  imports: [RouterLink, AnswerView, CitationPanel, Composer, SearchModeToggle, Turnstile],
   providers: [ChatStore],
   templateUrl: './chat.html',
   styleUrl: './chat.css',
@@ -24,6 +26,7 @@ export class ChatPage {
   private readonly session = inject(SessionStore);
   private readonly status = inject(ApiStatusStore);
   protected readonly chat = inject(ChatStore);
+  protected readonly challenge = inject(ChallengeStore);
 
   readonly clientId = input.required<string>();
   protected readonly name = computed(() => this.session.clientName(this.clientId()) ?? this.clientId());

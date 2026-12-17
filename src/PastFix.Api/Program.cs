@@ -9,6 +9,9 @@ builder.Services.AddKnowledgeBase();
 // Answers need OpenRouter:ChatModel and OpenRouter:ApiKey. Without the key the API still starts; answers return 503.
 builder.Services.AddAnswers();
 
+// Cloudflare Turnstile on answers (off unless Turnstile:Enabled).
+builder.Services.AddTurnstile();
+
 builder.Services.AddProblemDetails();
 
 // The OpenAPI document is the contract the Angular app generates its types from (web/openapi/pastfix-api.json).

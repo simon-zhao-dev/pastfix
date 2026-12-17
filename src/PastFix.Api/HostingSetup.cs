@@ -45,7 +45,7 @@ public static class HostingSetup
 
         builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
             policy.WithOrigins(origins)
-                .WithHeaders("Content-Type", "Authorization")
+                .WithHeaders("Content-Type", "Authorization", TurnstileOptions.HeaderName)
                 .WithMethods("GET", "POST")
                 .WithExposedHeaders("Retry-After")
                 .SetPreflightMaxAge(TimeSpan.FromMinutes(10))));

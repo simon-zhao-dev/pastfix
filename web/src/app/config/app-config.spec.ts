@@ -23,4 +23,13 @@ describe('runtime config', () => {
     expect(apiUrl('/api/health')).toBe('/api/health');
     expect(runtimeConfig().coldStartSeconds).toBeNull();
   });
+
+  it('reads the Turnstile site key, and treats a missing or blank one as none', async () => {
+    await loadRuntimeConfig(respond({ turnstileSiteKey: '0x4AAA-site_key' }));
+    expect(runtimeConfig().turnstileSiteKey).toBe('0x4AAA-site_key');
+    await loadRuntimeConfig(respond({ turnstileSiteKey: null }));
+    expect(runtimeConfig().turnstileSiteKey).toBeNull();
+    await loadRuntimeConfig(respond({ turnstileSiteKey: '  ' }));
+    expect(runtimeConfig().turnstileSiteKey).toBeNull();
+  });
 });

@@ -10,11 +10,13 @@ export class Composer {
   /** Why asking is impossible right now (shown instead of the box's usual hint), or null. */
   readonly unavailableReason = input<string | null>(null);
   readonly streaming = input(false);
+  /** The bot check has not produced a token yet, so Send waits. */
+  readonly checkPending = input(false);
   readonly send = output<string>();
   readonly stop = output<void>();
 
   protected readonly text = signal('');
-  protected readonly canSend = computed(() => !this.unavailableReason() && !this.streaming() && this.text().trim() !== '');
+  protected readonly canSend = computed(() => !this.unavailableReason() && !this.streaming() && !this.checkPending() && this.text().trim() !== '');
 
   protected submit(): void {
     if (!this.canSend()) {

@@ -13,6 +13,7 @@ const keywordOnly: HealthResponse = {
   answers: false,
   pausedUntil: null,
   pauseReason: null,
+  challenge: false,
 };
 const both: HealthResponse = { ...keywordOnly, searchMode: 'hybrid', searchModes: ['keyword', 'hybrid'] };
 

@@ -63,7 +63,7 @@ public class OpenApiContractTests(OpenApiContractTests.AdminConfiguredFactory fa
             ["/api/clients/{clientId}/runbooks/{runbookId}"] = ("get", ["200", "400", "404", "503"]),
             ["/api/clients/{clientId}/tickets/search"] = ("get", ["200", "400", "429", "503"]),
             ["/api/clients/{clientId}/tickets/{ticketId}"] = ("get", ["200", "400", "404", "503"]),
-            ["/api/clients/{clientId}/answers"] = ("post", ["200", "400", "429", "503"]),
+            ["/api/clients/{clientId}/answers"] = ("post", ["200", "400", "403", "429", "503"]),
             ["/api/admin/usage"] = ("get", ["200", "400", "401", "403", "503"]),
             ["/api/admin/request-info"] = ("get", ["200", "401", "403"]),
         };

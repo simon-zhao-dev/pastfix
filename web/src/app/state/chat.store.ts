@@ -2,11 +2,12 @@ import { DestroyRef, inject, Injectable, computed, signal } from '@angular/core'
 import type { SearchMode, SourceRef, UsageEvent } from '../api/api-client';
 import { AnswerStreamError, readAnswer } from '../answers/answer-stream';
 import { ApiStatusStore } from './api-status.store';
+import { ChallengeStore } from './challenge.store';
 import { SessionStore } from './session.store';
 
 /** Problems after which the turn offers keyword results for the same question (search itself still works). */
 const SEARCH_INSTEAD = new Set(
-  ['answer-limit', 'daily-cap', 'hybrid-limit', 'database-paused', 'update-pending'].map((t) => `urn:pastfix:problem:${t}`),
+  ['answer-limit', 'daily-cap', 'hybrid-limit', 'database-paused', 'update-pending', 'challenge-unavailable'].map((t) => `urn:pastfix:problem:${t}`),
 );
 
 export type TurnStatus = 'streaming' | 'done' | 'refused' | 'error' | 'cancelled';
@@ -38,6 +39,7 @@ export interface Turn {
 export class ChatStore {
   private readonly session = inject(SessionStore);
   private readonly status = inject(ApiStatusStore);
+  private readonly challenge = inject(ChallengeStore);
   private controller: AbortController | null = null;
   private nextId = 1;
 
@@ -67,12 +69,14 @@ export class ChatStore {
   async ask(question: string): Promise<void> {
     const text = question.trim();
     const clientId = this.clientId();
-    if (!text || !clientId || this.isStreaming()) {
+    if (!text || !clientId || this.isStreaming() || this.challenge.pending()) {
       return;
     }
     const controller = new AbortController();
     this.controller = controller;
     const mode = this.session.searchMode();
+    // A token works once, so it is taken now and the widget is reset when the answer ends, however it ends.
+    const token = this.challenge.token();
     const id = this.nextId++;
     this.turns.update((turns) => [
       ...turns,
@@ -93,7 +97,7 @@ export class ChatStore {
     this.openSource.set(null);
 
     try {
-      for await (const event of readAnswer(clientId, text, mode, controller.signal)) {
+      for await (const event of readAnswer(clientId, text, mode, controller.signal, undefined, token)) {
         if (controller.signal.aborted) {
           return;
         }
@@ -140,6 +144,9 @@ export class ChatStore {
         });
       }
     } finally {
+      if (token) {
+        this.challenge.reset();
+      }
       if (this.controller === controller) {
         this.controller = null;
       }
