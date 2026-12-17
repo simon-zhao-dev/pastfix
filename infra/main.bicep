@@ -33,8 +33,8 @@ param adminApiClientId string = ''
 @description('The object ID of the one user who may use the admin API.')
 param adminObjectId string = ''
 
-@description('True once the web app exists, so its current app settings are read and merged instead of replaced.')
-param webAppExists bool = false
+@description('True once the web app exists, so its current app settings are read and merged instead of replaced. Required, with no default: infra/scripts/preprovision.sh sets it, and an unset value stops the run.')
+param webAppExists bool
 
 @description('The GitHub repository (owner/name) whose production and database environments may sign in as the deploy identity.')
 param gitHubRepository string = 'simon-zhao-dev/pastfix'

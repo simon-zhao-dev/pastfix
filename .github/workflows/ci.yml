@@ -130,6 +130,10 @@ jobs:
       - name: End-to-end test
         run: npm run e2e
 
+      # The production build with the generated Static Web Apps headers: no CSP violation, component styles apply.
+      - name: CSP check
+        run: npm run test:csp
+
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

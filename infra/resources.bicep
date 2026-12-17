@@ -1,5 +1,5 @@
 // Everything in the resource group: the static web app first (the API's CORS origin and Turnstile hostname are its
-// default hostname), then the web app, the deploy identity with its two scoped roles, and the budget.
+// default hostname), then the web app, the deploy identity with its roles, and the budget.
 param environmentName string
 param location string
 param swaLocation string

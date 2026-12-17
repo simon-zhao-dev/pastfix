@@ -61,10 +61,12 @@ cat > "$dist/config.json" <<JSON
 }
 JSON
 
-# The CSP (5.5): the API and Entra for fetches, Turnstile's script and frame; no inline script or style (Angular's
-# inlineCritical is off). The navigation fallback serves index.html for app routes such as /admin, but not for files.
-csp="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; font-src 'self'"
-csp="$csp; connect-src 'self' $api https://login.microsoftonline.com; frame-src https://challenges.cloudflare.com"
+# The CSP (5.5): the API and Entra for fetches, Turnstile's script and frame, Entra's frame (MSAL's silent renew).
+# No inline script. Inline style is allowed: Angular injects component styles as <style> elements at runtime, without a
+# nonce (web/csp/csp.spec.ts checks it in a browser). The navigation fallback serves index.html for app routes such as
+# /admin, but not for files.
+csp="default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+csp="$csp; connect-src 'self' $api https://login.microsoftonline.com; frame-src https://challenges.cloudflare.com https://login.microsoftonline.com"
 csp="$csp; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 cat > "$dist/staticwebapp.config.json" <<JSON
