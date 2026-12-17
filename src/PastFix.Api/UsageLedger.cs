@@ -123,7 +123,7 @@ public sealed class UsageLedger(
 
         // Not known to be in the database: flushed with the next batch (day totals, so that is harmless).
         _flushedRejections = state.Rejections.Count > 0 ? -1 : rejections.Version;
-        database.Restore(state.LastDatabaseTouch);
+        database.Restore(state.LastDatabaseTouch, state.CheckedLogin);
     }
 
     /// <summary>Today's spend and quota totals from the database, when there is no usable state file.</summary>
@@ -256,7 +256,7 @@ public sealed class UsageLedger(
                 counters = CountersVersion();
                 state = new DemoState(
                     DemoState.CurrentFormat, _day, _cost, _quota.GetValueOrDefault(_day, QuotaTotals.Zero),
-                    rejections.For(_day), [.. _pending], database.LastTouch);
+                    rejections.For(_day), [.. _pending], database.LastTouch, database.CheckedLogin);
             }
 
             await StateFile.WriteAsync(directory.Path, state);
@@ -493,7 +493,7 @@ public sealed class UsageFlusher(UsageLedger ledger, DatabaseActivity database, 
                 {
                     await work();
                 }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested && ex is not PrivilegedLoginException)
                 {
                     logger.LogWarning(ex, "Could not {What}; trying again in {Period}.", what, period);
                 }

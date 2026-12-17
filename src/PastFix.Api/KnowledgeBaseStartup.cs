@@ -188,6 +188,22 @@ public static class KnowledgeBaseStartup
             await SeedAsync(app, ledger, database, time, where, cancellationToken);
         }
 
+        // A login the state file doesn't record as checked (a first start, or a changed connection string) is checked
+        // before serving, even from the snapshot: a privileged one stops startup here.
+        if (!degraded && !database.Paused && !database.LoginChecked)
+        {
+            try
+            {
+                await database.EnsureLoginCheckedAsync(cancellationToken);
+            }
+            catch (NpgsqlException ex) when (ex is not PostgresException)
+            {
+                // Checked by the recovery's first call instead; until then answers wait.
+                app.Logger.LogError("Could not reach the {Where} to check the login ({Message}); answers are paused.", where, ex.Message);
+                database.Pause();
+            }
+        }
+
         if (!degraded && !database.Paused && database.NeedsWeeklyTouch)
         {
             await WeeklyTouchAsync(app, database);

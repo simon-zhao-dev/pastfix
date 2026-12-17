@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Npgsql;
 using PastFix.Storage;
 
@@ -10,7 +12,9 @@ namespace PastFix.Api;
 /// awake) or waits for the next flush; it counts wakes, and it runs the weekly touch. Health, search and lookups never
 /// come here.
 /// </summary>
-public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration config, TimeProvider time, ILogger<DatabaseActivity> logger)
+public sealed class DatabaseActivity(
+    NpgsqlDataSource dataSource, IConfiguration config, TimeProvider time, ILogger<DatabaseActivity> logger,
+    IHostApplicationLifetime? lifetime = null)
 {
     /// <summary>Touched more recently than this, the database is taken to be awake: well inside Neon's 5 idle minutes.</summary>
     public static readonly TimeSpan AwakeWindow = TimeSpan.FromMinutes(4);
@@ -24,7 +28,9 @@ public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration
     private readonly Lock _lock = new();
     private DateTimeOffset? _lastTouch;
     private int _wakes;
-    private volatile bool _loginChecked = config.GetValue<bool>(KnowledgeBaseStartup.AllowPrivilegedLoginSetting);
+    private readonly bool _privilegedAllowed = config.GetValue<bool>(KnowledgeBaseStartup.AllowPrivilegedLoginSetting);
+    private volatile bool _loginChecked;
+    private volatile bool _loginRecorded;
     private volatile bool _paused;
 
     /// <summary>The last time a call reached the database (an error from the server counts: it was awake to send it).</summary>
@@ -52,9 +58,45 @@ public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration
 
     public bool NeedsWeeklyTouch => LastTouch is not { } last || time.GetUtcNow() - last >= WeeklyTouchAfter;
 
-    /// <summary>The last touch the state file remembers, from an earlier process.</summary>
-    public void Restore(DateTimeOffset? lastTouch)
+    /// <summary>This process's login, as the state file records it once the check has passed.</summary>
+    public string Login { get; } = Fingerprint(dataSource.ConnectionString);
+
+    /// <summary>
+    /// Whether startup may serve without checking the login: checked in this process, or recorded as checked in the
+    /// state file (or the opt-in for tests). The first database call of every process still checks it, on the connection
+    /// it opens anyway, so a recorded check only saves waking the database at startup.
+    /// </summary>
+    public bool LoginChecked => _loginChecked || _loginRecorded || _privilegedAllowed;
+
+    /// <summary>
+    /// The login a state file records as checked, or null: <see cref="Login"/> once the check has passed, so the next
+    /// start with the same login needn't wake the database to check it again.
+    /// </summary>
+    public string? CheckedLogin => _loginChecked || _loginRecorded ? Login : null;
+
+    /// <summary>A hash of the login's user, host, port and database. Never the password.</summary>
+    public static string Fingerprint(string connectionString)
     {
+        var b = new NpgsqlConnectionStringBuilder(connectionString);
+        var text = $"{b.Username}@{b.Host}:{b.Port}/{b.Database}";
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
+    }
+
+    /// <summary>
+    /// Checks the login now, if neither this process nor the state file has: before serving, so a privileged login is
+    /// refused at startup even when the knowledge base comes from the snapshot.
+    /// </summary>
+    public Task EnsureLoginCheckedAsync(CancellationToken cancellationToken = default) =>
+        LoginChecked ? Task.CompletedTask : RunAsync((_, _) => Task.CompletedTask, cancellationToken);
+
+    /// <summary>The last touch, and the checked login, that the state file remembers from an earlier process.</summary>
+    public void Restore(DateTimeOffset? lastTouch, string? checkedLogin = null)
+    {
+        if (checkedLogin is not null && string.Equals(checkedLogin, Login, StringComparison.Ordinal))
+        {
+            _loginRecorded = true;
+        }
+
         lock (_lock)
         {
             if (lastTouch > _lastTouch || _lastTouch is null)
@@ -76,7 +118,7 @@ public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration
     {
         try
         {
-            if (!_loginChecked)
+            if (!_loginChecked && !_privilegedAllowed)
             {
                 await RequireUnprivilegedLoginAsync(cancellationToken);
                 _loginChecked = true;
@@ -142,10 +184,21 @@ public sealed class DatabaseActivity(NpgsqlDataSource dataSource, IConfiguration
         if (await reader.ReadAsync(cancellationToken) && (reader.GetBoolean(0) || reader.GetBoolean(1)))
         {
             var username = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Username;
-            throw new InvalidOperationException(
+            var ex = new PrivilegedLoginException(
                 $"ConnectionStrings:{Database.ConnectionStringName} connects as '{username}', which is a superuser, bypasses row-level "
                 + "security or owns the PastFix tables, so client isolation in the database would not apply. Serve as the app login "
                 + $"(pastfix_api) and keep the owner in ConnectionStrings:{Database.OwnerConnectionStringName}.");
+
+            // Found after startup (at a flush or write-through): nothing may keep running as this login.
+            logger.LogCritical("{Message} Stopping the app.", ex.Message);
+            lifetime?.StopApplication();
+            throw ex;
         }
     }
 }
+
+/// <summary>
+/// The API's database login would bypass row-level security. Never caught by the retry and flush paths: startup fails,
+/// and found later, the app stops.
+/// </summary>
+public sealed class PrivilegedLoginException(string message) : Exception(message);

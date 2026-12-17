@@ -19,6 +19,10 @@ public sealed record QuotaTotals(long CpuMs, long BytesOut)
 /// <param name="Day">The UTC day <paramref name="ModelCostUsd"/>, <paramref name="Quota"/> and <paramref name="Rejections"/> are for.</param>
 /// <param name="Pending">Finished answers' rows not yet written to the database. Kept across a new day until flushed.</param>
 /// <param name="LastDatabaseTouch">The last time the API reached the database, for the write-through and the weekly touch.</param>
+/// <param name="CheckedLogin">
+/// A fingerprint (a hash of user, host, port and database; never the password) of the login last checked to be
+/// unprivileged. A start with any other login checks it again before serving, even from the snapshot.
+/// </param>
 public sealed record DemoState(
     int Format,
     DateOnly Day,
@@ -26,7 +30,8 @@ public sealed record DemoState(
     QuotaTotals Quota,
     IReadOnlyDictionary<string, int> Rejections,
     IReadOnlyList<AnswerUsageRecord> Pending,
-    DateTimeOffset? LastDatabaseTouch)
+    DateTimeOffset? LastDatabaseTouch,
+    string? CheckedLogin = null)
 {
     public const int CurrentFormat = 1;
 }

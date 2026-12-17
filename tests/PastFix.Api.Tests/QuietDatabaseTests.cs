@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using PastFix.Api;
 using PastFix.Core;
@@ -39,6 +40,7 @@ public class QuietDatabaseTests
     public async Task Health_never_touches_the_database()
     {
         var (dir, logins, loadId) = await PrimedAsync();
+        await CheckedAsync(dir, Unreachable);
         await using var factory = new DemoApiFactory
         {
             StateDir = dir, Logins = logins, LoadId = loadId, AppConnectionString = Unreachable, ScriptedChat = new ScriptedChatClient()
@@ -56,6 +58,7 @@ public class QuietDatabaseTests
     public async Task Search_never_touches_the_database()
     {
         var (dir, logins, loadId) = await PrimedAsync();
+        await CheckedAsync(dir, Unreachable);
         await using var factory = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, AppConnectionString = Unreachable };
         await factory.InitializeAsync();
 
@@ -193,6 +196,67 @@ public class QuietDatabaseTests
         Assert.Empty(chat.Calls);
         await ReadEverythingAsync(http);
         Assert.False(File.Exists(Path.Combine(dir, StateFile.FileName)));
+    }
+
+    [Fact]
+    public async Task Privileged_login_on_a_snapshot_start_is_refused_at_startup()
+    {
+        // The state file is from a run as the app login; then the owner's string is pasted into ConnectionStrings:PastFix.
+        var (dir, logins, loadId) = await PrimedAsync();
+        await using var factory = new DemoApiFactory { StateDir = dir, Logins = logins, LoadId = loadId, AppConnectionString = logins.Owner };
+        await factory.InitializeAsync();
+
+        var ex = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("row-level security", Messages(ex));
+        Assert.Equal(1, factory.Connections);
+    }
+
+    [Fact]
+    public async Task Privileged_login_found_at_flush_stops_the_app()
+    {
+        // The startup check is bypassed by a state file that claims the owner's login passed it.
+        var (dir, logins, loadId) = await PrimedAsync();
+        await CheckedAsync(dir, logins.Owner);
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(UsageLedgerTests.Noon());
+        var chat = new ScriptedChatClient(Text("Recreate the Outlook profile [DC-1042]."), Usage(1000, 10, 0.0001m), Finish("stop"));
+        await using var factory = new DemoApiFactory
+        {
+            StateDir = dir, Logins = logins, LoadId = loadId, AppConnectionString = logins.Owner, ScriptedChat = chat, Time = time
+        };
+        await factory.InitializeAsync();
+        var http = factory.CreateClient();
+        Assert.Equal(0, factory.Connections);
+        time.Advance(TimeSpan.FromMinutes(10));
+        await AnswerAsync(http, "dental-clinic", OutlookQuestion);
+        var lifetime = factory.Services.GetRequiredService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>();
+
+        await Assert.ThrowsAsync<PrivilegedLoginException>(() => factory.Ledger.FlushAsync());
+
+        Assert.True(lifetime.ApplicationStopping.IsCancellationRequested);
+        var connections = factory.Connections;
+        time.Advance(UsageFlusher.FlushEvery * 3);
+        await Task.Delay(200);
+        Assert.Equal(connections, factory.Connections);
+        Assert.Empty(await UsageRowsAsync(factory));
+    }
+
+    // The state file records this login as checked when the database was last up, as it would after a run with it.
+    private static async Task CheckedAsync(string dir, string connectionString)
+    {
+        var state = (await StateFile.ReadAsync(dir))!;
+        await StateFile.WriteAsync(dir, state with { CheckedLogin = DatabaseActivity.Fingerprint(connectionString) });
+    }
+
+    private static string Messages(Exception ex)
+    {
+        var messages = new List<string>();
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            messages.Add(e.Message);
+        }
+
+        return string.Join(" | ", messages);
     }
 
     // A first start without PASTFIX_LOAD_ID: it reads the database and leaves a snapshot and a state file behind.
