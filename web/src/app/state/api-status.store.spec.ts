@@ -25,7 +25,10 @@ function setup() {
 }
 
 describe('ApiStatusStore', () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-17T21:00:00Z')); // before the pauses below end, whatever today is
+  });
   afterEach(() => vi.useRealTimers());
 
   it('is ok as soon as health answers', () => {
