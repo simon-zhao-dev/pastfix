@@ -24,3 +24,8 @@ label {
 input:disabled + * {
   color: var(--muted);
 }
+
+.hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
