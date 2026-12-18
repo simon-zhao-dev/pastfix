@@ -8,9 +8,13 @@
         [value]="mode.value"
         [checked]="session.searchMode() === mode.value"
         [disabled]="!session.availableModes().includes(mode.value)"
+        [attr.aria-describedby]="mode.value === 'hybrid' && hybridOff() ? 'hybrid-off-hint' : null"
         (change)="select(mode.value)"
       />
       {{ mode.label }}
     </label>
+  }
+  @if (hybridOff()) {
+    <span id="hybrid-off-hint" class="hint">Hybrid search is off on this server.</span>
   }
 </fieldset>
