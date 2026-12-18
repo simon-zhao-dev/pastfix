@@ -154,9 +154,10 @@ changed since it. It is not to be run again for the committed model (see the rul
   cost go into the state file **before `done` is sent**, and to Postgres at once only if Neon was touched in the last 4
   minutes, else at the next flush: checked every minute and once in the background after a start (`UsageFlusher`;
   startup never waits for it), it runs once the oldest unflushed item is 30 minutes old and the last flush or attempt
-  (`lastFlush` in the state file, saved even when the attempt fails) was 30 minutes ago (at most 48 wakes a day; F1
-  unloads after 20 idle minutes, so a short visit is flushed shortly after the next start). Every response adds to the
-  quota counters, so any visit tends to cost one Neon wake. If the state file can't be written, the answer
+  (`lastFlush` in the state file, saved even when the attempt fails) was 30 minutes ago (at most 48 wakes a day).
+  Every response adds to the quota counters, and App Service's health check pings `/api/health` every minute (which
+  keeps F1 loaded), so **quota totals alone wait 12 hours** (`UsageLedger.QuotaOnlyFlushAfter`); usage rows and
+  rejections keep the 30 minutes, so a visit that asks a question tends to cost one Neon wake. If the state file can't be written, the answer
   still ends with `done` and answers pause (`state-unwritable`) until a write works. A rejection after the
   allowance, or a failure before the stream, gives the allowance back. If the response ends before the stream runs, the
   endpoint finishes the usage as cancelled. Everything that can be a problem response (400, 403, 429, 503) happens

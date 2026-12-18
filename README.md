@@ -87,11 +87,12 @@ What the free tiers cost in behaviour:
   - usage rows go to Neon straight away only if it was touched in the last 4 minutes. Otherwise they are saved by a
     flush once the oldest unflushed item is 30 minutes old and the last flush (or failed attempt; its time is saved
     at once) was 30 minutes ago. The rule is checked every minute, and once just after a start in the background, so
-    no request waits for it: the app unloads after 20 idle minutes, so a short visit's usage goes out shortly after
-    the next start. At most 48 flushes a day;
-  - every response, `/api/health` included, adds to the quota counters, so any visit leaves something unflushed and
-    tends to cost one Neon wake (by the minute check if the app stays up 30 minutes, else shortly after the next
-    start), still at most 48 a UTC day;
+    no request waits for it. At most 48 flushes a day;
+  - every response, `/api/health` included, adds to the quota counters. App Service's health check pings
+    `/api/health` every minute, which keeps F1 loaded (measured: no unload in three 21-minute idle windows, warm
+    responses in about 0.5 s) and changes the counters all day. So **quota totals alone wait 12 hours**: they are safe
+    in the state file and go with the next usage row or rejection flush, or at most twice a day on their own. A visit
+    that asks a question, or is turned away, costs about one Neon wake, 30 minutes later;
   - startup reads the knowledge base from a snapshot on `/home`, keyed by the app setting `PASTFIX_LOAD_ID` that the
     load workflow sets. It reads Neon itself only on the first start after a load, and touches it once a week if
     nothing else did; the usage flush above runs after the app is serving, so a cold start never waits for Neon.
@@ -591,9 +592,10 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
   figure with the `BytesSent` metric and adjust the 80% line if needed.
 - **Overlapping containers during a restart** may both write `state.json` for a moment (the last writer wins, so a
   few seconds of counts can be lost). Observe it in the restart and deploy checks.
-- **Neon wakes per day versus visits** (today's count is in `GET /api/admin/usage`): each visit is expected to cost
-  about one wake. Check also whether App Service's health-check pings keep F1 loaded: if they do, the minute check
-  flushes every 30 minutes all day (48 wakes, the worst case above).
+- **Neon wakes per day versus visits** (today's count is in `GET /api/admin/usage`): each visit that asks a question
+  is expected to cost about one wake, and an idle day about two. Measured on December 18, 2026: the health-check
+  pings do keep F1 loaded, and before quota totals waited 12 hours they caused a flush every 30 minutes (35 wakes
+  that day with almost no visitors).
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
 `cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API; it gets its
