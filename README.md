@@ -527,7 +527,10 @@ this order: the web build needs the Turnstile site key, which needs the static w
    Static Web App, a $1 budget alert, and a user-assigned deploy identity with federated credentials for the GitHub
    environments `production` and `database` (Website Contributor on the web app, a custom role on the static web app
    that can only read it and get its deployment token, so a compromised workflow can't change its SKU, and Reader on
-   the resource group). `preprovision.sh` records whether the web app exists, so a re-provision merges its settings
+   the resource group). The credentials match the subject GitHub signs your workflows with; in your own copy, set
+   `azd env set GITHUB_SUBJECT_PREFIX "$(gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix)"`
+   first (`repo:<owner>@<id>/<repo>@<id>` with GitHub's immutable subjects, `repo:<owner>/<repo>` without them). A
+   wrong prefix fails the deploy's Azure login with AADSTS700213. `preprovision.sh` records whether the web app exists, so a re-provision merges its settings
    with the ones you set by hand instead of wiping them. Then run `entra-admin-apps.sh` again: it now finds
    `SWA_HOSTNAME` and adds the web redirect URI.
 4. **Cloudflare Turnstile.** Add a widget (free) for the static web app's host name (`azd env get-values | grep
