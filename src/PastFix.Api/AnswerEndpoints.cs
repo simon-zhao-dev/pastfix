@@ -156,6 +156,9 @@ public static class AnswerEndpoints
             // 8. The daily model cap: today's spend (from the state file at startup) plus every running answer's reserve.
             if (cap.TryReserve() is not { } reservation)
             {
+                // Freed now, not when the response has ended: OnCompleted runs after the client has the 429/503, so a
+                // retry sent at once would find the slot still taken. Releasing twice is harmless.
+                slot.Release();
                 allowance!.Refund();
                 limits.Rejections.Count(RejectionReasons.DailyCap);
                 return AnswerPauses.Problem(http, new Pause(PauseReasons.DailyCap, cap.NextReset, AnswerPauses.DailyCapDetail), time);
@@ -177,6 +180,9 @@ public static class AnswerEndpoints
             }
             catch
             {
+                // As above: the error response goes out before OnCompleted, so free the slot and the reserve first.
+                slot.Release();
+                reservation.Release();
                 allowance!.Refund();
                 throw;
             }
