@@ -4,9 +4,9 @@
 pick a client, ask a question in plain language, and get an answer with citations from that client's runbooks
 and past tickets.
 
-> Status: milestones 1 (the backend) and 2 (the assistant: cited answers over SSE and the Angular app, with its
-> evaluation published below) are done (`v0.1.0` is milestone 1). Milestone 3 (the public demo on Azure's free
-> tiers, row-level security, limits and deploy) is built; the demo is at `<demo URL, after the first deploy>`.
+> Status: milestones 1 (the backend, `v0.1.0`), 2 (the assistant: cited answers over SSE and the Angular app, with
+> its evaluation published below, `v0.2.0`) and 3 (the public demo on Azure's free tiers, row-level security, limits
+> and deploy, `v0.3.0`) are done. The demo is at https://yellow-meadow-07f4ad70f.5.azurestaticapps.net.
 
 ## Based on msp-runbook-mcp
 
@@ -25,13 +25,13 @@ and now evolve independently.
 - [x] **Milestone 1: the backend.** .NET API over the core library, exact ticket lookup, Postgres + pgvector,
       OpenRouter embeddings, golden questions running against the API in CI.
 - [x] **Milestone 2: the assistant.** Answers with citations, streaming, and the Angular app.
-- [ ] **Milestone 3: live on Azure.** Row-level security, rate limits, a daily cost cap, Turnstile on answers, an
+- [x] **Milestone 3: live on Azure.** Row-level security, rate limits, a daily cost cap, Turnstile on answers, an
       admin usage page, and a public keyword-only demo on free tiers (App Service F1, Neon Free, Static Web Apps
-      Free) deployed from GitHub Actions. The demo URL is above once you have deployed your copy.
+      Free) deployed from GitHub Actions.
 
 ## The public demo
 
-**`<demo URL, after the first deploy>`**. It is keyword-only (`Search:Mode=keyword`: no vectors are read and no
+**https://yellow-meadow-07f4ad70f.5.azurestaticapps.net**. It is keyword-only (`Search:Mode=keyword`: no vectors are read and no
 embedding call is made), and it runs on free tiers only. Hybrid search stays in the code and works locally and in
 tests. Answers are guarded by Cloudflare Turnstile; search stays open. The sample clients are synthetic.
 
