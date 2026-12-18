@@ -3,7 +3,9 @@
 # registrations in the tenant you are signed in to, and assigns you the admin role:
 #   "PastFix API"        Application ID URI api://<client id>, scope Admin.Read, app role PastFix.Admin (users),
 #                        access token version 2, "assignment required" on its enterprise application, and the SPA
-#                        pre-authorized for the scope (so signing in asks for no consent)
+#                        pre-authorized for the scope (so signing in asks for no consent), as is the Azure CLI, so
+#                        cost-report.sh can get a token with `az account get-access-token` (Entra issues one only to an
+#                        assigned user, and the API also checks the role)
 #   "PastFix Admin SPA"  SPA redirect URIs <web origin>/admin and http://localhost:4200/admin, permission to the scope
 # The display names are per tenant, not per environment: one tenant holds one set of the two registrations.
 # It is safe to run again: it finds the apps by name and sets them to the state above. It creates no secret (a SPA and
@@ -154,10 +156,15 @@ api_body="$(jq -n --arg app "$api_app" --arg spa "$spa_app" --arg scope "$scope_
   }]
 }')"
 patch "/applications/$api_obj" "$api_body"
-# Graph refuses to pre-authorize a scope created in the same request, so the SPA is pre-authorized in a second one.
-# The whole api object again (with the scope, which now exists), so nothing in it is dropped.
-preauth_body="$(jq --arg spa "$spa_app" --arg scope "$scope_id" \
-  '{ api: (.api + { preAuthorizedApplications: [{ appId: $spa, delegatedPermissionIds: [$scope] }] }) }' <<< "$api_body")"
+# Graph refuses to pre-authorize a scope created in the same request, so the SPA (and the Azure CLI, Microsoft's
+# well-known client ID, for cost-report.sh) are pre-authorized in a second one. The whole api object again (with the
+# scope, which now exists), so nothing in it is dropped.
+azure_cli_app="04b07795-8ddb-461a-bbee-02f9e1bf7b46"
+preauth_body="$(jq --arg spa "$spa_app" --arg cli "$azure_cli_app" --arg scope "$scope_id" \
+  '{ api: (.api + { preAuthorizedApplications: [
+      { appId: $spa, delegatedPermissionIds: [$scope] },
+      { appId: $cli, delegatedPermissionIds: [$scope] }
+    ] }) }' <<< "$api_body")"
 patch "/applications/$api_obj" "$preauth_body"
 
 # Never shrink the list: what is registered already (e.g. the web URI from an earlier run) is kept.
