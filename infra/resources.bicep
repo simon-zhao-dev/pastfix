@@ -9,7 +9,7 @@ param adminTenantId string
 param adminApiClientId string
 param adminObjectId string
 param webAppExists bool
-param gitHubRepository string
+param gitHubSubjectPrefix string
 param budgetStartDate string
 
 module staticWebApp 'modules/staticwebapp.bicep' = {
@@ -42,7 +42,7 @@ module deployIdentity 'modules/deploy-identity.bicep' = {
     name: 'id-${environmentName}-deploy'
     location: location
     tags: tags
-    gitHubRepository: gitHubRepository
+    gitHubSubjectPrefix: gitHubSubjectPrefix
     webAppName: appService.outputs.webAppName
     staticWebAppName: staticWebApp.outputs.name
   }

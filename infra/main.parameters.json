@@ -9,6 +9,7 @@
     "adminTenantId": { "value": "${ADMIN_TENANT_ID}" },
     "adminApiClientId": { "value": "${ADMIN_API_CLIENT_ID}" },
     "adminObjectId": { "value": "${ADMIN_OBJECT_ID}" },
-    "webAppExists": { "value": "${SERVICE_API_RESOURCE_EXISTS}" }
+    "webAppExists": { "value": "${SERVICE_API_RESOURCE_EXISTS}" },
+    "gitHubSubjectPrefix": { "value": "${GITHUB_SUBJECT_PREFIX=repo:simon-zhao-dev@360856379/pastfix@1494780781}" }
   }
 }

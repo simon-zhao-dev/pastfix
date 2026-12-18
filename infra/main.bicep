@@ -37,8 +37,8 @@ param adminObjectId string = ''
 @description('True once the web app exists, so its current app settings are read and merged instead of replaced. Required, with no default: infra/scripts/preprovision.sh sets it, and an unset value stops the run.')
 param webAppExists bool
 
-@description('The GitHub repository (owner/name) whose production and database environments may sign in as the deploy identity.')
-param gitHubRepository string = 'simon-zhao-dev/pastfix'
+@description('The start of the OIDC subject GitHub signs this repository\'s workflows with, before ":environment:<name>": the sub_claim_prefix that `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` prints, such as "repo:owner@123/repo@456" with immutable subjects, or "repo:owner/repo" for a repository without them. Its production and database environments may sign in as the deploy identity.')
+param gitHubSubjectPrefix string
 
 @description('The first day of the budget period (the first of the current month on the first provision).')
 param budgetStartDate string = '${utcNow('yyyy-MM')}-01'
@@ -64,7 +64,7 @@ module resources 'resources.bicep' = {
     adminApiClientId: adminApiClientId
     adminObjectId: adminObjectId
     webAppExists: webAppExists
-    gitHubRepository: gitHubRepository
+    gitHubSubjectPrefix: gitHubSubjectPrefix
     budgetStartDate: budgetStartDate
   }
 }

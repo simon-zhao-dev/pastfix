@@ -5,7 +5,8 @@
 param name string
 param location string
 param tags object
-param gitHubRepository string
+@description('The repository\'s OIDC subject prefix (see main.bicep), such as "repo:owner@123/repo@456".')
+param gitHubSubjectPrefix string
 param webAppName string
 param staticWebAppName string
 
@@ -25,7 +26,7 @@ resource production 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedI
   name: 'github-production'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${gitHubRepository}:environment:production'
+    subject: '${gitHubSubjectPrefix}:environment:production'
     audiences: ['api://AzureADTokenExchange']
   }
 }
@@ -35,7 +36,7 @@ resource database 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIde
   name: 'github-database'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${gitHubRepository}:environment:database'
+    subject: '${gitHubSubjectPrefix}:environment:database'
     audiences: ['api://AzureADTokenExchange']
   }
   dependsOn: [production]
