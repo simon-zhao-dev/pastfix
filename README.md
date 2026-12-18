@@ -596,8 +596,9 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
   flushes every 30 minutes all day (48 wakes, the worst case above).
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
-`cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API) and
-`smoke-azure.sh`.
+`cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API; it gets its
+token through the Azure CLI, which `entra-admin-apps.sh` pre-authorizes on the admin API, so sign in with
+`az login --tenant <admin tenant ID>` as the user who has `PastFix.Admin`) and `smoke-azure.sh`.
 
 ## Commands
 
