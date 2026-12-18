@@ -23,7 +23,8 @@ public enum LedgerMode
 /// row and cost go into the state file before the answer's <c>done</c> event is sent, and to the database straight away
 /// only if the database was touched in the last 4 minutes. Otherwise the row waits for a flush: once the oldest item not
 /// in the database is 30 minutes old and the last flush was 30 minutes ago (<see cref="FlushDue"/>, checked every minute
-/// and once just after a start, in the background, so at most 48 wakes a day). The time of every attempt is saved, so
+/// and once just after a start, in the background, so at most 48 wakes a day). Quota totals alone wait 12 hours
+/// (<see cref="QuotaOnlyFlushAfter"/>): App Service's health check pings every minute, so they change all day. The time of every attempt is saved, so
 /// the 30 minutes hold across restarts even after a failed one. It also holds today's spend for the cap, the quota
 /// totals (every day not flushed yet) and, through <see cref="RejectionCounter"/>, the rejection counts. If the state
 /// file can't be written, answers pause (<see cref="StateUnwritable"/>) until a write works again.
@@ -52,6 +53,14 @@ public sealed partial class UsageLedger(
     /// <summary>The oldest unflushed item and the last flush must both be at least this old before a flush wakes the database.</summary>
     public static readonly TimeSpan FlushAfter = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// How old a change must be when the quota totals are all that is unflushed. App Service's health check pings
+    /// <c>/api/health</c> every minute and keeps F1 loaded, and every response adds to the totals, so with the 30 minute
+    /// rule an idle demo woke the database 48 times a day. The totals are safe in the state file and only feed the admin
+    /// page's earlier days, so they go with the next row or rejection flush, or at most twice a day on their own.
+    /// </summary>
+    public static readonly TimeSpan QuotaOnlyFlushAfter = TimeSpan.FromHours(12);
+
     public LedgerMode Mode { get; private set; } = LedgerMode.Unseeded;
 
     /// <summary>
@@ -73,9 +82,9 @@ public sealed partial class UsageLedger(
     }
 
     /// <summary>
-    /// Whether a flush may wake the database now: something is unflushed, the oldest of it (a row's completion, or the
-    /// first quota or rejection change since the last flush) is at least 30 minutes old, and the last flush was at least
-    /// 30 minutes ago.
+    /// Whether a flush may wake the database now: the last flush was at least 30 minutes ago, and a usage row or a
+    /// rejection count is unflushed with the oldest of them (a row's completion, or the first counter change since the
+    /// last flush) at least 30 minutes old; or only the quota totals are unflushed, changed at least 12 hours ago.
     /// </summary>
     public bool FlushDue
     {
@@ -85,7 +94,12 @@ public sealed partial class UsageLedger(
             {
                 var now = time.GetUtcNow();
                 NoteCounterChanges(now);
-                DateTimeOffset? oldest = CountersDirty() ? _countersDirtySince : null;
+                if (!LastFlushLongAgo(now))
+                {
+                    return false;
+                }
+
+                DateTimeOffset? oldest = RejectionsDirty() ? _countersDirtySince : null;
                 foreach (var row in _pending)
                 {
                     if (oldest is null || row.CompletedAt < oldest)
@@ -94,7 +108,13 @@ public sealed partial class UsageLedger(
                     }
                 }
 
-                return oldest is { } o && now - o >= FlushAfter && LastFlushLongAgo(now);
+                if (oldest is { } o)
+                {
+                    return now - o >= FlushAfter;
+                }
+
+                // Only the quota totals (the health check's pings change them every minute).
+                return QuotaDirty() && _countersDirtySince is { } since && now - since >= QuotaOnlyFlushAfter;
             }
         }
     }
@@ -172,6 +192,7 @@ public sealed partial class UsageLedger(
         {
             _day = state.Day;
             _cost = state.ModelCostUsd;
+            var restoredRejections = false;
             foreach (var (day, quota, counts) in (state.EarlierDays ?? []).Append(new DayCounters(state.Day, state.Quota, state.Rejections)))
             {
                 if (quota != QuotaTotals.Zero)
@@ -183,6 +204,7 @@ public sealed partial class UsageLedger(
                 if (counts.Count > 0)
                 {
                     rejections.Restore(day, counts);
+                    restoredRejections = true;
                 }
             }
 
@@ -193,7 +215,9 @@ public sealed partial class UsageLedger(
             // (day totals, so sending them again is harmless).
             _countersDirtySince = state.UnflushedSince;
             _flushedQuota = state.UnflushedSince is null ? _quotaVersion : -1;
-            _flushedRejections = state.UnflushedSince is null ? rejections.Version : -1;
+            // Rejections only if the file had some: otherwise unflushed quota totals alone would count as rejections and
+            // wake the database 30 minutes after every start.
+            _flushedRejections = state.UnflushedSince is null || !restoredRejections ? rejections.Version : -1;
             Roll();
             Mode = writable ? LedgerMode.Writable : LedgerMode.ReadOnly;
         }
@@ -585,7 +609,13 @@ public sealed partial class UsageLedger(
     private long CountersVersion() => _quotaVersion + rejections.Version;
 
     // Under _lock. A quota or rejection change not in the database yet.
-    private bool CountersDirty() => _quotaVersion != _flushedQuota || rejections.Version != _flushedRejections;
+    private bool CountersDirty() => QuotaDirty() || RejectionsDirty();
+
+    // Under _lock.
+    private bool QuotaDirty() => _quotaVersion != _flushedQuota;
+
+    // Under _lock.
+    private bool RejectionsDirty() => rejections.Version != _flushedRejections;
 
     // Under _lock. Rejections are counted elsewhere, so their first change since a flush is noticed here (within a minute).
     private void NoteCounterChanges(DateTimeOffset now)

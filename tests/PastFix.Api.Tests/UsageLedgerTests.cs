@@ -270,6 +270,45 @@ public class UsageLedgerTests
     }
 
     [Fact]
+    public async Task Quota_totals_alone_wait_12_hours_but_rejections_still_go_in_30_minutes()
+    {
+        // 01:00, so the 12 hours stay inside one UTC day.
+        var time = new FakeTimeProvider(Noon().AddHours(-11));
+        await using var factory = new DemoApiFactory { StateDir = DemoApiFactory.NewStateDir(), Time = time };
+        await factory.InitializeAsync();
+        factory.CreateClient();
+        Asleep(time);
+        await factory.Ledger.FlushAsync();
+        var flushed = factory.Ledger.LastFlush;
+
+        // Only the quota totals changed, as App Service's health-check pings change them every minute: the minute
+        // checks of the next 11 hours wake nothing...
+        factory.Ledger.RecordQuota(new QuotaTotals(1200, 50000));
+        await Minutes(time, 11 * 60);
+        Assert.Equal(flushed, factory.Ledger.LastFlush);
+
+        // ...and once the change is 12 hours old, the totals go.
+        await Minutes(time, 61);
+        Assert.True(await Eventually(() => Task.FromResult(factory.Ledger.LastFlush != flushed)));
+        Assert.Equal((1200L, 50000L), await QuotaAsync(factory));
+
+        // A rejection still goes within the 30 minutes.
+        flushed = factory.Ledger.LastFlush;
+        factory.Services.GetRequiredService<RejectionCounter>().Count(RejectionReasons.Busy);
+        await Minutes(time, 29);
+        Assert.Equal(flushed, factory.Ledger.LastFlush);
+        await Minutes(time, 3);
+        Assert.True(await Eventually(() => Task.FromResult(factory.Ledger.LastFlush != flushed)));
+        Assert.Equal(1, (await DemoApiFactory.TotalsAsync(factory.DatabaseLogins)).Busy);
+    }
+
+    private static async Task<(long CpuMs, long BytesOut)> QuotaAsync(DemoApiFactory factory)
+    {
+        var (_, _, cpuMs, bytesOut, _) = await DemoApiFactory.TotalsAsync(factory.DatabaseLogins);
+        return (cpuMs, bytesOut);
+    }
+
+    [Fact]
     public async Task Earlier_days_counters_survive_a_restart_after_midnight()
     {
         var evening = Noon().AddHours(11).AddMinutes(40);
