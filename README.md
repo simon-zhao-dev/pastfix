@@ -74,8 +74,11 @@ What the free tiers cost in behaviour:
   a 503 problem response the app can read, until 00:00 UTC: the platform's own 403 has no CORS headers and looks like
   a network failure to the browser. Health keeps answering. Measured on F1: `<measured CPU and outbound data per day,
   after the first week>`.
-- **The app unloads after 20 idle minutes**, so the first request after a pause waits for a cold start; the app shows
-  a "waking up" state. Measured median cold start: `<cold start seconds, from measure-cold-start.sh>`.
+- **The app can unload when idle** (documented after 20 minutes; with the health check below it often stays loaded,
+  but not always), so the first request after a pause may wait for a cold start; the app shows a "waking up" state.
+  One cold start seen in the logs on December 19, 2026 took about 23 s, from the container starting to the app being
+  ready; the app's own startup was 2.4 s of that. Measured median cold start: `<cold start seconds, from
+  measure-cold-start.sh --verify>`.
 - **Neon Free has 100 CU-hours a month** (compute size times hours running; at a pinned 0.25 CU that is 400 hours
   awake). Neon stays awake for 5 minutes after every query, so a database touched on every answer could use the month
   up, and then it is suspended until the next month. So **answers don't wake Neon and startups don't wait for it**,
@@ -89,8 +92,10 @@ What the free tiers cost in behaviour:
     at once) was 30 minutes ago. The rule is checked every minute, and once just after a start in the background, so
     no request waits for it. At most 48 flushes a day;
   - every response, `/api/health` included, adds to the quota counters. App Service's health check pings
-    `/api/health` every minute, which keeps F1 loaded (measured: no unload in three 21-minute idle windows, warm
-    responses in about 0.5 s) and changes the counters all day. So **quota totals alone wait 12 hours**: they are safe
+    `/api/health` every minute, which changes the counters all day while the app is loaded. It usually keeps F1
+    loaded, but not always: there was no unload in three 21-minute idle windows on December 18, 2026, and the app
+    stayed loaded all of December 20, but on December 19 it unloaded about 4 hours after a deploy (CPU at 0 from
+    about 04:00 to 20:07 UTC) until a request started it again. So **quota totals alone wait 12 hours**: they are safe
     in the state file and go with the next usage row or rejection flush, or at most twice a day on their own. A visit
     that asks a question, or is turned away, costs about one Neon wake, 30 minutes later;
   - startup reads the knowledge base from a snapshot on `/home`, keyed by the app setting `PASTFIX_LOAD_ID` that the
@@ -593,9 +598,11 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
 - **Overlapping containers during a restart** may both write `state.json` for a moment (the last writer wins, so a
   few seconds of counts can be lost). Observe it in the restart and deploy checks.
 - **Neon wakes per day versus visits** (today's count is in `GET /api/admin/usage`): each visit that asks a question
-  is expected to cost about one wake, and an idle day about two. Measured on December 18, 2026: the health-check
-  pings do keep F1 loaded, and before quota totals waited 12 hours they caused a flush every 30 minutes (35 wakes
-  that day with almost no visitors).
+  is expected to cost about one wake, and an idle day about two. Measured: on December 18, 2026, before quota totals
+  waited 12 hours, the health-check pings caused a flush every 30 minutes (35 wakes that day with almost no
+  visitors). On December 20, with the 12-hour rule, no question asked and nothing turned away, the app stayed loaded
+  all day and woke Neon twice, both quota-only flushes 12 hours apart (08:08 and 20:09 UTC). The health check does
+  not always keep F1 loaded: on December 19 the app unloaded from about 04:00 to 20:07 UTC.
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs> [--wait <minutes>] [--verify <resource group>]`
 (21 idle minutes per run by default, which proved too short to unload F1 while its health check runs; run it overnight

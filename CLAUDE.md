@@ -156,7 +156,7 @@ changed since it. It is not to be run again for the committed model (see the rul
   startup never waits for it), it runs once the oldest unflushed item is 30 minutes old and the last flush or attempt
   (`lastFlush` in the state file, saved even when the attempt fails) was 30 minutes ago (at most 48 wakes a day).
   Every response adds to the quota counters, and App Service's health check pings `/api/health` every minute (which
-  keeps F1 loaded), so **quota totals alone wait 12 hours** (`UsageLedger.QuotaOnlyFlushAfter`); usage rows and
+  usually, not always, keeps F1 loaded), so **quota totals alone wait 12 hours** (`UsageLedger.QuotaOnlyFlushAfter`); usage rows and
   rejections keep the 30 minutes, so a visit that asks a question tends to cost one Neon wake. If the state file can't be written, the answer
   still ends with `done` and answers pause (`state-unwritable`) until a write works. A rejection after the
   allowance, or a failure before the stream, gives the allowance back. If the response ends before the stream runs, the
