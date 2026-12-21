@@ -604,7 +604,10 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
   all day and woke Neon twice, both quota-only flushes 12 hours apart (08:08 and 20:09 UTC). The health check does
   not always keep F1 loaded: on December 19 the app unloaded from about 04:00 to 20:07 UTC.
 
-Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs>` (21 minutes of idle per run),
+Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs> [--wait <minutes>] [--verify <resource group>]`
+(21 idle minutes per run by default, which proved too short to unload F1 while its health check runs; run it overnight
+with `--wait 360`, and `--verify` checks the app's logs for a start during each run and leaves warm runs out of the
+median),
 `cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API; it gets its
 token through the Azure CLI, which `entra-admin-apps.sh` pre-authorizes on the admin API, so sign in with
 `az login --tenant <admin tenant ID>` as the user who has `PastFix.Admin`) and `smoke-azure.sh`.
