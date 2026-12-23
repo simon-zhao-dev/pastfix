@@ -74,11 +74,13 @@ What the free tiers cost in behaviour:
   a 503 problem response the app can read, until 00:00 UTC: the platform's own 403 has no CORS headers and looks like
   a network failure to the browser. Health keeps answering. Measured on F1: `<measured CPU and outbound data per day,
   after the first week>`.
-- **The app can unload when idle** (documented after 20 minutes; with the health check below it often stays loaded,
+- **The app can unload when idle** (documented after 20 minutes; with the health check below it usually stays loaded,
   but not always), so the first request after a pause may wait for a cold start; the app shows a "waking up" state.
-  One cold start seen in the logs on December 19, 2026 took about 23 s, from the container starting to the app being
-  ready; the app's own startup was 2.4 s of that. Measured median cold start: `<cold start seconds, from
-  measure-cold-start.sh --verify>`.
+  In practice cold starts come mostly from deploys and restarts: in three overnight runs of
+  `measure-cold-start.sh --wait 360 --verify` (December 21, 2026) the app never unloaded, even after 8 hours without
+  a request. Cold start, from the logs (container start to "Application started"): 12 to 19 s in four starts (three
+  deploys on December 21, 11.6 to 13.6 s; one unload on December 19, 18.8 s). End to end, the December 19 start took
+  about 23 s until the app was ready; the app's own startup was 2.4 s of that.
 - **Neon Free has 100 CU-hours a month** (compute size times hours running; at a pinned 0.25 CU that is 400 hours
   awake). Neon stays awake for 5 minutes after every query, so a database touched on every answer could use the month
   up, and then it is suspended until the next month. So **answers don't wake Neon and startups don't wait for it**,
@@ -605,9 +607,9 @@ registrations, the Turnstile widget, and the GitHub environments, variables and 
   not always keep F1 loaded: on December 19 the app unloaded from about 04:00 to 20:07 UTC.
 
 Scripts in `infra/scripts`: `measure-cold-start.sh <api origin> <runs> [--wait <minutes>] [--verify <resource group>]`
-(21 idle minutes per run by default, which proved too short to unload F1 while its health check runs; run it overnight
-with `--wait 360`, and `--verify` checks the app's logs for a start during each run and leaves warm runs out of the
-median),
+(21 idle minutes per run by default; `--verify` checks the app's logs for a start during each run and leaves warm runs
+out of the median. With the health check on, F1 stayed loaded through 21-minute and 6-hour waits alike, so expect
+warm runs),
 `cost-report.sh <from> <to> --api-origin ... --api-client-id ...` (a Markdown table from the admin API; it gets its
 token through the Azure CLI, which `entra-admin-apps.sh` pre-authorizes on the admin API, so sign in with
 `az login --tenant <admin tenant ID>` as the user who has `PastFix.Admin`) and `smoke-azure.sh`.

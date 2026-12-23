@@ -4,8 +4,9 @@
 # (with the UTC time of its first request), then the median and the worst. Nothing about visitors is recorded: only
 # the wall times.
 # F1 is documented to unload after 20 idle minutes, but its health-check pings can keep it loaded much longer: on
-# December 18, 2026, three runs after 21 idle minutes found no restart at all. So wait longer (--wait 360, overnight)
-# and use --verify, which checks the app's logs for a start during each run and leaves warm runs out of the median.
+# December 18, 2026, three runs after 21 idle minutes found no restart at all, and on December 21 neither did three
+# runs after 6 hours (--wait 360). So use --verify, which checks the app's logs for a start during each run and leaves
+# warm runs out of the median, and expect warm runs while the health check is on.
 # Run it from a machine that stays awake, and send no other request to the app meanwhile.
 #
 # Usage: measure-cold-start.sh <api origin> <runs> [--wait <minutes>] [--verify <resource group>] [--csv <file>]
